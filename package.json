@@ -1,0 +1,27 @@
+{
+  "name": "smart-poultry",
+  "private": true,
+  "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @poultry/api dev",
+    "dev:api": "pnpm --filter @poultry/api dev",
+    "dev:web": "pnpm --filter @poultry/web dev",
+    "build:shared": "pnpm --filter @poultry/shared build",
+    "build:api": "pnpm --filter @poultry/api build",
+    "build:web": "pnpm --filter @poultry/web build",
+    "build": "pnpm build:shared && pnpm build:api && pnpm build:web",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @poultry/shared test",
+    "infra:up": "docker compose -f infra/docker-compose.dev.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.dev.yml down",
+    "sim": "pnpm --filter @poultry/sensor-simulator start"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

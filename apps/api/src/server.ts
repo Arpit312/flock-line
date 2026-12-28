@@ -1,0 +1,1445 @@
+import Fastify, { type FastifyRequest } from 'fastify';
+import dns from 'node:dns';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import mongoose from 'mongoose';
+import mqtt from 'mqtt';
+import { Server as SocketServer } from 'socket.io';
+import { ZodError } from 'zod';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import {
+  ActuatorCommandSchema,
+  computeBatchDayAge,
+  computeUniformity,
+  CreateBatchSchema,
+  CreateClaimCodeSchema,
+  CreateFarmSchema,
+  CreateLogEntrySchema,
+  CreateProfileSchema,
+  CreateSaleLotSchema,
+  CreateShedSchema,
+  CreateWeightSampleSchema,
+  DeviceClaimSchema,
+  lttbDownsample,
+  OtpRequestSchema,
+  OtpVerifySchema,
+  SyncLogsBatchSchema,
+  TelemetryPayloadSchema,
+  ThresholdOverrideSchema,
+} from '@poultry/shared';
+import { env } from './config/env.js';
+import {
+  encryptPii,
+  generateClaimCode,
+  generateOtp,
+  hashOtp,
+  maskPhone,
+  phoneBlindIndex,
+  randomToken,
+  sha256,
+  timingSafeHexEqual,
+} from './lib/crypto.js';
+import { ApiError, formatError } from './lib/errors.js';
+import {
+  DEVICE_MANAGE_ROLES,
+  MANAGE_ROLES,
+  READ_ROLES,
+  requireFarmRole,
+  signAccessToken,
+  signRefreshToken,
+  verifyAccessToken,
+  verifyRefreshToken,
+  WRITE_LOG_ROLES,
+} from './lib/policy.js';
+import { appendAuditLog, verifyFarmAuditChain } from './lib/audit.js';
+import { isEmailOtpConfigured, maskEmail, sendOtpEmail } from './lib/mailer.js';
+import {
+  AlertModel,
+  AuditLogModel,
+  BatchModel,
+  ClaimCodeModel,
+  ControlActionModel,
+  DeviceModel,
+  FarmModel,
+  LogEntryModel,
+  MembershipModel,
+  OtpChallengeModel,
+  ProfileModel,
+  ReadingModel,
+  SaleLotModel,
+  SessionModel,
+  ShedModel,
+  ThresholdModel,
+  UserModel,
+  WeightSampleModel,
+} from './models/index.js';
+import { computeBatchKpis } from './services/kpi.js';
+import { ingestTelemetry } from './services/telemetry.js';
+
+const app = Fastify({
+  logger: {
+    level: env.NODE_ENV === 'production' ? 'info' : 'debug',
+    redact: ['req.headers.authorization', 'req.headers.cookie', 'body.otp', 'body.phone', 'body.deviceSecret'],
+  },
+  bodyLimit: 1_048_576,
+});
+
+// Helper to extract authenticated user from Bearer header or HttpOnly cookie
+async function requireAuth(req: FastifyRequest) {
+  const authHeader = req.headers.authorization;
+  let token = '';
+  if (authHeader?.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim();
+  } else if (req.cookies?.fl_access) {
+    token = req.cookies.fl_access;
+  }
+  if (!token) {
+    throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required', 'प्रमाणीकरण आवश्यक है');
+  }
+  const ctx = await verifyAccessToken(token);
+  const session = await SessionModel.findOne({ _id: ctx.sessionId, userId: ctx.userId, revoked: false }).lean<any>();
+  if (!session) {
+    throw new ApiError(401, 'SESSION_REVOKED', 'Session revoked or expired', 'सत्र रद्द या समाप्त हो गया है');
+  }
+  return ctx;
+}
+
+function setAuthCookies(reply: any, accessToken: string, refreshToken: string) {
+  const secure = env.NODE_ENV === 'production';
+  reply.setCookie('fl_access', accessToken, {
+    httpOnly: true,
+    secure,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 15 * 60,
+  });
+  reply.setCookie('fl_refresh', refreshToken, {
+    httpOnly: true,
+    secure,
+    sameSite: 'lax',
+    path: '/api/v1/auth',
+    maxAge: 30 * 24 * 60 * 60,
+  });
+}
+
+async function start() {
+  await app.register(helmet, { contentSecurityPolicy: false });
+  await app.register(cors, {
+    origin: env.WEB_ORIGIN.split(',').map((s) => s.trim()),
+    credentials: true,
+  });
+  await app.register(cookie);
+  await app.register(rateLimit, {
+    max: 120,
+    timeWindow: '1 minute',
+  });
+
+  // Global Error Handler
+  app.setErrorHandler((err, req, reply) => {
+    const reqId = req.id;
+    if (err instanceof ApiError) {
+      return reply.status(err.statusCode).send(formatError(err, reqId));
+    }
+    if (err instanceof ZodError) {
+      return reply.status(400).send({
+        error: {
+          code: 'VALIDATION_ERROR',
+          messageEn: 'Invalid request data',
+          messageHi: 'अमान्य अनुरोध डेटा',
+          requestId: reqId,
+          issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        },
+      });
+    }
+    if (err && typeof err === 'object' && 'code' in err && (err as { code: number }).code === 11000) {
+      return reply.status(409).send(
+        formatError(
+          new ApiError(409, 'CONFLICT', 'Resource already exists', 'यह रिकॉर्ड पहले से मौजूद है'),
+          reqId,
+        ),
+      );
+    }
+    req.log.error(err);
+    return reply.status(500).send(
+      formatError(
+        new ApiError(500, 'INTERNAL_ERROR', 'Unexpected server error', 'सर्वर में अप्रत्याशित त्रुटि'),
+        reqId,
+      ),
+    );
+  });
+
+  // Connect MongoDB (non-blocking retry warning if local DB isn't started yet)
+  let dbConnected = false;
+  try {
+    if (env.MONGODB_URI.startsWith('mongodb+srv://')) {
+      // Fix for ISP/Windows DNS servers that refuse MongoDB Atlas SRV lookups
+      dns.setServers(['8.8.8.8', '1.1.1.1']);
+    }
+    mongoose.set('sanitizeFilter', true);
+    await mongoose.connect(env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });
+    dbConnected = true;
+    app.log.info('✅ Connected to MongoDB');
+  } catch (err) {
+    app.log.warn(
+      { err: (err as Error).message },
+      '⚠️ MongoDB not reachable yet — start Docker Compose (`pnpm infra:up`) or set MONGODB_URI. /health/ready will report 503.',
+    );
+  }
+
+  mongoose.connection.on('connected', () => {
+    dbConnected = true;
+  });
+  mongoose.connection.on('disconnected', () => {
+    dbConnected = false;
+  });
+
+  // Socket.io Real-time Gateway
+  const io = new SocketServer(app.server, {
+    cors: {
+      origin: env.WEB_ORIGIN.split(',').map((s) => s.trim()),
+      credentials: true,
+    },
+  });
+
+  io.use(async (socket, next) => {
+    try {
+      const token = (socket.handshake.auth?.token as string | undefined) ?? '';
+      if (!token) return next(new Error('Unauthorized'));
+      const ctx = await verifyAccessToken(token);
+      socket.data.userId = ctx.userId;
+      next();
+    } catch {
+      next(new Error('Unauthorized'));
+    }
+  });
+
+  io.on('connection', (socket) => {
+    socket.on('farm:join', async (farmId: string) => {
+      try {
+        if (!farmId || !socket.data.userId) return;
+        await requireFarmRole(socket.data.userId, farmId, READ_ROLES);
+        socket.join(`farm:${farmId}`);
+        // Send live snapshot on join
+        const devices = await DeviceModel.find({ farmId })
+          .select('deviceId shedId name status lastSeenAt lastReading')
+          .lean<any[]>();
+        socket.emit('farm:snapshot', { farmId, devices });
+      } catch {
+        socket.emit('error', { code: 'FORBIDDEN' });
+      }
+    });
+  });
+
+  // Optional MQTT Broker Subscription (IoT Telemetry Bridge)
+  if (env.MQTT_ENABLED) {
+    const mqttClient = mqtt.connect(env.MQTT_URL, {
+      username: env.MQTT_USERNAME || undefined,
+      password: env.MQTT_PASSWORD || undefined,
+      reconnectPeriod: 5000,
+    });
+    mqttClient.on('connect', () => {
+      app.log.info('✅ Connected to MQTT broker');
+      mqttClient.subscribe('$share/ingest/farm/+/shed/+/device/+/telemetry', { qos: 1 });
+    });
+    mqttClient.on('message', async (_topic, message) => {
+      try {
+        const json = JSON.parse(message.toString('utf8'));
+        const parsed = TelemetryPayloadSchema.safeParse(json);
+        if (!parsed.success) return;
+        await ingestTelemetry(parsed.data, 'mqtt', io);
+      } catch (e) {
+        app.log.warn({ err: (e as Error).message }, 'MQTT message ingest error');
+      }
+    });
+  }
+
+  // ── Health & Version ───────────────────────────────────────────────────────
+  app.get('/health/live', async () => ({ status: 'ok', service: 'flockline-api', ts: new Date().toISOString() }));
+  app.get('/health/ready', async (_req, reply) => {
+    const ready = dbConnected && mongoose.connection.readyState === 1;
+    return reply.status(ready ? 200 : 503).send({
+      status: ready ? 'ready' : 'degraded',
+      db: ready ? 'connected' : 'disconnected',
+      mqtt: env.MQTT_ENABLED ? 'enabled' : 'disabled_http_ready',
+    });
+  });
+  app.get('/api/v1/version', async () => ({ apiVersion: '1.0.0', minAppVersion: '1.0.0', product: 'FlockLine' }));
+
+  // Guard middleware for DB-backed routes
+  app.addHook('preHandler', async (req) => {
+    if (req.url.startsWith('/api/v1/') && !req.url.startsWith('/api/v1/version')) {
+      if (!dbConnected || mongoose.connection.readyState !== 1) {
+        throw new ApiError(
+          503,
+          'DB_UNAVAILABLE',
+          'Database is not connected. Start MongoDB (`pnpm infra:up`) or check MONGODB_URI.',
+          'डेटाबेस कनेक्ट नहीं है। कृपया MongoDB चालू करें।',
+        );
+      }
+    }
+  });
+
+  // ── AUTH ROUTES ────────────────────────────────────────────────────────────
+  app.post('/api/v1/auth/otp/request', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
+    const body = OtpRequestSchema.parse(req.body);
+    const phoneHash = phoneBlindIndex(body.phone);
+    const otp = generateOtp();
+    const otpHash = hashOtp(body.phone, otp);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await OtpChallengeModel.create({
+      phoneHash,
+      otpHash,
+      expiresAt,
+      ip: req.ip,
+    });
+
+    if (env.OTP_DEV_CONSOLE) {
+      console.log('\n==========================================');
+      console.log(`  DEV OTP for ${maskPhone(body.phone)} :  ${otp}`);
+      console.log('  (Expires in 5 minutes)');
+      console.log('==========================================\n');
+    }
+    // Identical response for new/existing users (prevents account enumeration)
+    return {
+      ok: true,
+      expiresInSeconds: 300,
+      devHint: env.OTP_DEV_CONSOLE ? 'OTP printed in API server console (dev mode).' : undefined,
+      messageEn: 'If the number is valid, a 6-digit OTP has been sent.',
+      messageHi: 'यदि नंबर सही है, तो 6-अंकों का OTP भेज दिया गया है।',
+    };
+  });
+
+  app.post('/api/v1/auth/otp/verify', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const body = OtpVerifySchema.parse(req.body);
+    const phoneHash = phoneBlindIndex(body.phone);
+    const challenge = await OtpChallengeModel.findOne({
+      phoneHash,
+      used: false,
+      expiresAt: { $gt: new Date() },
+    }).sort({ createdAt: -1 });
+
+    if (!challenge) {
+      throw new ApiError(400, 'OTP_INVALID', 'OTP expired or not found', 'OTP समाप्त हो गया या नहीं मिला');
+    }
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new ApiError(429, 'OTP_MAX_ATTEMPTS', 'Too many attempts. Request a new OTP.', 'बहुत अधिक प्रयास। नया OTP मँगाएँ।');
+    }
+
+    const incomingHash = hashOtp(body.phone, body.otp);
+    if (!timingSafeHexEqual(challenge.otpHash, incomingHash)) {
+      challenge.attempts += 1;
+      await challenge.save();
+      throw new ApiError(400, 'OTP_MISMATCH', 'Incorrect OTP', 'गलत OTP');
+    }
+
+    challenge.used = true;
+    await challenge.save();
+
+    let user = await UserModel.findOne({ phoneHash });
+    if (!user) {
+      user = await UserModel.create({
+        phoneEncrypted: encryptPii(body.phone),
+        phoneHash,
+        phoneMasked: maskPhone(body.phone),
+        name: body.name ?? '',
+        language: body.language ?? 'hi',
+        lastLoginAt: new Date(),
+      });
+    } else {
+      user.lastLoginAt = new Date();
+      if (body.name && !user.name) user.name = body.name;
+      if (body.language) user.language = body.language;
+      await user.save();
+    }
+
+    const familyId = randomToken(16);
+    const refreshToken = await signRefreshToken({ userId: String(user._id), familyId });
+    const session = await SessionModel.create({
+      userId: user._id,
+      familyId,
+      refreshTokenHash: sha256(refreshToken),
+      userAgent: req.headers['user-agent'] ?? '',
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+
+    const accessToken = await signAccessToken({ userId: String(user._id), sessionId: String(session._id) });
+    setAuthCookies(reply, accessToken, refreshToken);
+
+    const memberships = await MembershipModel.find({ userId: user._id, status: 'active' }).populate('farmId', 'name village district state tz').lean<any[]>();
+
+    return {
+      accessToken,
+      user: {
+        id: String(user._id),
+        name: user.name,
+        phoneMasked: user.phoneMasked,
+        language: user.language,
+      },
+      farms: memberships
+        .filter((m) => m.farmId)
+        .map((m) => {
+          const f = m.farmId as unknown as { _id: string; name: string; village?: string; district?: string; state?: string; tz: string };
+          return {
+            id: String(f._id),
+            name: f.name,
+            village: f.village,
+            district: f.district,
+            state: f.state,
+            tz: f.tz,
+            role: m.role,
+            permission: m.permission,
+          };
+        }),
+    };
+  });
+
+  // ── EMAIL OTP ROUTES (100% Free real inbox OTP via SMTP) ───────────────────
+  app.post('/api/v1/auth/email/otp/request', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
+    const body = (req.body ?? {}) as { email?: string; language?: 'hi' | 'en' };
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new ApiError(400, 'INVALID_EMAIL', 'Please enter a valid email address', 'कृपया वैध ईमेल पता दर्ज करें');
+    }
+    const identifier = `email:${email}`;
+    const emailHash = phoneBlindIndex(identifier);
+    const otp = generateOtp();
+    const otpHash = hashOtp(identifier, otp);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await OtpChallengeModel.create({
+      phoneHash: emailHash,
+      otpHash,
+      expiresAt,
+      ip: req.ip,
+    });
+
+    const sent = await sendOtpEmail(email, otp, body.language ?? 'en');
+    return {
+      ok: true,
+      sentByEmail: sent,
+      expiresInSeconds: 300,
+      messageEn: sent
+        ? 'A 6-digit OTP has been sent to your email inbox.'
+        : 'SMTP not configured yet — OTP printed in FlockLine API terminal window.',
+      messageHi: sent
+        ? 'आपके ईमेल इनबॉक्स में 6-अंकों का OTP भेज दिया गया है।'
+        : 'SMTP सेट नहीं है — OTP FlockLine API टर्मिनल विंडो में प्रिंट किया गया है।',
+    };
+  });
+
+  app.post('/api/v1/auth/email/otp/verify', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const body = (req.body ?? {}) as { email?: string; otp?: string; name?: string; language?: 'hi' | 'en' };
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const otp = typeof body.otp === 'string' ? body.otp.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(otp)) {
+      throw new ApiError(400, 'INVALID_INPUT', 'Enter valid email and 6-digit OTP', 'वैध ईमेल और 6-अंकों का OTP दर्ज करें');
+    }
+
+    const identifier = `email:${email}`;
+    const emailHash = phoneBlindIndex(identifier);
+    const challenge = await OtpChallengeModel.findOne({
+      phoneHash: emailHash,
+      used: false,
+      expiresAt: { $gt: new Date() },
+    }).sort({ createdAt: -1 });
+
+    if (!challenge) {
+      throw new ApiError(400, 'OTP_INVALID', 'OTP expired or not found', 'OTP समाप्त हो गया या नहीं मिला');
+    }
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new ApiError(429, 'OTP_MAX_ATTEMPTS', 'Too many attempts. Request a new OTP.', 'बहुत अधिक प्रयास। नया OTP मँगाएँ।');
+    }
+    if (!timingSafeHexEqual(challenge.otpHash, hashOtp(identifier, otp))) {
+      challenge.attempts += 1;
+      await challenge.save();
+      throw new ApiError(400, 'OTP_MISMATCH', 'Incorrect OTP', 'गलत OTP');
+    }
+
+    challenge.used = true;
+    await challenge.save();
+
+    let user = await UserModel.findOne({ phoneHash: emailHash });
+    if (!user) {
+      user = await UserModel.create({
+        phoneEncrypted: encryptPii(email),
+        phoneHash: emailHash,
+        phoneMasked: maskEmail(email),
+        name: typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '',
+        language: body.language ?? 'hi',
+        lastLoginAt: new Date(),
+      });
+    } else {
+      user.lastLoginAt = new Date();
+      if (typeof body.name === 'string' && body.name.trim() && !user.name) {
+        user.name = body.name.trim().slice(0, 80);
+      }
+      if (body.language === 'hi' || body.language === 'en') {
+        user.language = body.language;
+      }
+      await user.save();
+    }
+
+    const familyId = randomToken(16);
+    const refreshToken = await signRefreshToken({ userId: String(user._id), familyId });
+    const session = await SessionModel.create({
+      userId: user._id,
+      familyId,
+      refreshTokenHash: sha256(refreshToken),
+      userAgent: req.headers['user-agent'] ?? '',
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+    const accessToken = await signAccessToken({ userId: String(user._id), sessionId: String(session._id) });
+    setAuthCookies(reply, accessToken, refreshToken);
+
+    const memberships = await MembershipModel.find({ userId: user._id, status: 'active' })
+      .populate('farmId', 'name village district state tz')
+      .lean<any[]>();
+
+    return {
+      accessToken,
+      emailConfigured: isEmailOtpConfigured,
+      user: {
+        id: String(user._id),
+        name: user.name,
+        phoneMasked: user.phoneMasked,
+        language: user.language,
+      },
+      farms: memberships
+        .filter((m) => m.farmId)
+        .map((m) => {
+          const f = m.farmId as any;
+          return {
+            id: String(f._id),
+            name: f.name,
+            village: f.village,
+            district: f.district,
+            state: f.state,
+            tz: f.tz,
+            role: m.role,
+            permission: m.permission,
+          };
+        }),
+    };
+  });
+
+  app.post('/api/v1/auth/firebase', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
+    if (!env.FIREBASE_PROJECT_ID) {
+      throw new ApiError(
+        501,
+        'FIREBASE_NOT_CONFIGURED',
+        'Firebase Phone Auth is not configured on the API server (missing FIREBASE_PROJECT_ID).',
+        'सर्वर पर Firebase Phone Auth सेट नहीं है।',
+      );
+    }
+    const body = (req.body ?? {}) as { idToken?: string; name?: string; language?: 'hi' | 'en' };
+    if (!body.idToken || typeof body.idToken !== 'string') {
+      throw new ApiError(400, 'MISSING_ID_TOKEN', 'Missing Firebase ID token', 'Firebase ID टोकन आवश्यक है');
+    }
+
+    const jwks = createRemoteJWKSet(
+      new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'),
+    );
+    let phoneNumber = '';
+    try {
+      const { payload } = await jwtVerify(body.idToken, jwks, {
+        issuer: `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`,
+        audience: env.FIREBASE_PROJECT_ID,
+        algorithms: ['RS256'],
+      });
+      if (typeof payload.phone_number !== 'string' || !payload.phone_number.startsWith('+')) {
+        throw new Error('No verified phone_number claim');
+      }
+      phoneNumber = payload.phone_number;
+    } catch {
+      throw new ApiError(401, 'INVALID_FIREBASE_TOKEN', 'Firebase token invalid or expired', 'Firebase टोकन अमान्य या समाप्त है');
+    }
+
+    const phoneHash = phoneBlindIndex(phoneNumber);
+    let user = await UserModel.findOne({ phoneHash });
+    if (!user) {
+      user = await UserModel.create({
+        phoneEncrypted: encryptPii(phoneNumber),
+        phoneHash,
+        phoneMasked: maskPhone(phoneNumber),
+        name: typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '',
+        language: body.language ?? 'hi',
+        lastLoginAt: new Date(),
+      });
+    } else {
+      user.lastLoginAt = new Date();
+      if (typeof body.name === 'string' && body.name.trim() && !user.name) {
+        user.name = body.name.trim().slice(0, 80);
+      }
+      if (body.language === 'hi' || body.language === 'en') {
+        user.language = body.language;
+      }
+      await user.save();
+    }
+
+    const familyId = randomToken(16);
+    const refreshToken = await signRefreshToken({ userId: String(user._id), familyId });
+    const session = await SessionModel.create({
+      userId: user._id,
+      familyId,
+      refreshTokenHash: sha256(refreshToken),
+      userAgent: req.headers['user-agent'] ?? '',
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+
+    const accessToken = await signAccessToken({ userId: String(user._id), sessionId: String(session._id) });
+    setAuthCookies(reply, accessToken, refreshToken);
+
+    const memberships = await MembershipModel.find({ userId: user._id, status: 'active' })
+      .populate('farmId', 'name village district state tz')
+      .lean<any[]>();
+
+    return {
+      accessToken,
+      user: {
+        id: String(user._id),
+        name: user.name,
+        phoneMasked: user.phoneMasked,
+        language: user.language,
+      },
+      farms: memberships
+        .filter((m) => m.farmId)
+        .map((m) => {
+          const f = m.farmId as any;
+          return {
+            id: String(f._id),
+            name: f.name,
+            village: f.village,
+            district: f.district,
+            state: f.state,
+            tz: f.tz,
+            role: m.role,
+            permission: m.permission,
+          };
+        }),
+    };
+  });
+
+  app.post('/api/v1/auth/refresh', async (req, reply) => {
+    const token = req.cookies?.fl_refresh;
+    if (!token) throw new ApiError(401, 'NO_REFRESH', 'Refresh cookie missing', 'रिफ्रेश टोकन नहीं मिला');
+
+    const { userId, familyId } = await verifyRefreshToken(token);
+    const hash = sha256(token);
+    const session = await SessionModel.findOne({ refreshTokenHash: hash });
+
+    // Reuse detection: if token was already rotated/revoked, revoke entire family
+    if (!session || session.revoked) {
+      await SessionModel.updateMany({ familyId }, { revoked: true, revokedReason: 'token_reuse_detected' });
+      throw new ApiError(401, 'TOKEN_REUSE', 'Security alert: session family revoked', 'सुरक्षा चेतावनी: सत्र रद्द कर दिया गया');
+    }
+
+    session.revoked = true;
+    session.revokedReason = 'rotated';
+    await session.save();
+
+    const newRefresh = await signRefreshToken({ userId, familyId });
+    const newSession = await SessionModel.create({
+      userId,
+      familyId,
+      refreshTokenHash: sha256(newRefresh),
+      userAgent: req.headers['user-agent'] ?? '',
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+    const accessToken = await signAccessToken({ userId, sessionId: String(newSession._id) });
+    setAuthCookies(reply, accessToken, newRefresh);
+    return { accessToken };
+  });
+
+  app.post('/api/v1/auth/logout', async (req, reply) => {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : req.cookies?.fl_access;
+    if (token) {
+      try {
+        const ctx = await verifyAccessToken(token);
+        await SessionModel.findByIdAndUpdate(ctx.sessionId, { revoked: true, revokedReason: 'logout' });
+      } catch {
+        // ignore invalid token on logout
+      }
+    }
+    reply.clearCookie('fl_access', { path: '/' });
+    reply.clearCookie('fl_refresh', { path: '/api/v1/auth' });
+    return { ok: true };
+  });
+
+  app.get('/api/v1/me', async (req) => {
+    const ctx = await requireAuth(req);
+    const user = await UserModel.findById(ctx.userId).lean<any>();
+    if (!user) throw new ApiError(404, 'USER_NOT_FOUND', 'User not found', 'उपयोगकर्ता नहीं मिला');
+    const memberships = await MembershipModel.find({ userId: user._id, status: 'active' }).populate('farmId', 'name village district state tz').lean<any[]>();
+    return {
+      user: {
+        id: String(user._id),
+        name: user.name,
+        phoneMasked: user.phoneMasked,
+        language: user.language,
+      },
+      farms: memberships
+        .filter((m) => m.farmId)
+        .map((m) => {
+          const f = m.farmId as unknown as { _id: string; name: string; village?: string; district?: string; state?: string; tz: string };
+          return {
+            id: String(f._id),
+            name: f.name,
+            village: f.village,
+            district: f.district,
+            state: f.state,
+            tz: f.tz,
+            role: m.role,
+            permission: m.permission,
+          };
+        }),
+    };
+  });
+
+  app.patch('/api/v1/me', async (req) => {
+    const ctx = await requireAuth(req);
+    const body = req.body as { name?: string; language?: 'hi' | 'en' };
+    const update: Record<string, string> = {};
+    if (typeof body.name === 'string' && body.name.trim().length > 0 && body.name.trim().length <= 80) {
+      update.name = body.name.trim();
+    }
+    if (body.language === 'hi' || body.language === 'en') {
+      update.language = body.language;
+    }
+    const user = await UserModel.findByIdAndUpdate(ctx.userId, update, { new: true }).lean<any>();
+    return { user: { id: String(user!._id), name: user!.name, phoneMasked: user!.phoneMasked, language: user!.language } };
+  });
+
+  // ── FARMS ──────────────────────────────────────────────────────────────────
+  app.get('/api/v1/farms', async (req) => {
+    const ctx = await requireAuth(req);
+    const memberships = await MembershipModel.find({ userId: ctx.userId, status: 'active' }).populate('farmId').lean<any[]>();
+    return {
+      farms: memberships
+        .filter((m) => m.farmId)
+        .map((m) => {
+          const f = m.farmId as any;
+          return {
+            id: String(f._id),
+            name: f.name,
+            village: f.village,
+            district: f.district,
+            state: f.state,
+            tz: f.tz,
+            role: m.role,
+            permission: m.permission,
+          };
+        }),
+    };
+  });
+
+  app.post('/api/v1/farms', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const body = CreateFarmSchema.parse(req.body);
+    const farm = await FarmModel.create(body);
+    await MembershipModel.create({
+      userId: ctx.userId,
+      farmId: farm._id,
+      role: 'owner',
+      permission: 'operator',
+      status: 'active',
+    });
+    await appendAuditLog({
+      farmId: String(farm._id),
+      actorUserId: ctx.userId,
+      action: 'farm.create',
+      entityType: 'farm',
+      entityId: String(farm._id),
+      summary: `Created farm ${farm.name}`,
+    });
+    return reply.status(201).send({
+      farm: {
+        id: String(farm._id),
+        name: farm.name,
+        village: farm.village,
+        district: farm.district,
+        state: farm.state,
+        tz: farm.tz,
+        role: 'owner',
+      },
+    });
+  });
+
+  // ── SHEDS ──────────────────────────────────────────────────────────────────
+  app.get('/api/v1/farms/:farmId/sheds', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+
+    const [sheds, devices, activeBatches, thresholds] = await Promise.all([
+      ShedModel.find({ farmId, archivedAt: null }).sort({ createdAt: 1 }).lean<any[]>(),
+      DeviceModel.find({ farmId, status: { $ne: 'revoked' } }).lean<any[]>(),
+      BatchModel.find({ farmId, status: { $ne: 'closed' } }).lean<any[]>(),
+      ThresholdModel.find({ farmId }).lean<any[]>(),
+    ]);
+
+    const items = sheds.map((s) => {
+      const sid = String(s._id);
+      const shedDevices = devices.filter((d) => String(d.shedId) === sid);
+      const onlineDevice = shedDevices.find((d) => d.status === 'online') ?? shedDevices[0] ?? null;
+      const batch = activeBatches.find((b) => String(b.shedId) === sid) ?? null;
+      const threshold = thresholds.find((t) => String(t.shedId) === sid) ?? null;
+      return {
+        id: sid,
+        name: s.name,
+        capacityBirds: s.capacityBirds,
+        ventilationType: s.ventilationType,
+        birdType: s.birdType,
+        lengthFt: s.lengthFt,
+        widthFt: s.widthFt,
+        deviceCount: shedDevices.length,
+        live: onlineDevice
+          ? {
+              deviceId: onlineDevice.deviceId,
+              status: onlineDevice.status,
+              lastSeenAt: onlineDevice.lastSeenAt,
+              reading: onlineDevice.lastReading,
+            }
+          : null,
+        activeBatch: batch
+          ? {
+              id: String(batch._id),
+              name: batch.name,
+              breed: batch.breed,
+              placedCount: batch.placedCount,
+              dayAge: computeBatchDayAge(batch.placementDate),
+              status: batch.status,
+            }
+          : null,
+        threshold: threshold
+          ? {
+              tempMaxC: threshold.tempMaxC,
+              tempMinC: threshold.tempMinC,
+              humidityMaxPct: threshold.humidityMaxPct,
+              ammoniaMaxPpm: threshold.ammoniaMaxPpm,
+            }
+          : { tempMaxC: 32, tempMinC: 18, humidityMaxPct: 75, ammoniaMaxPpm: 25 },
+      };
+    });
+
+    return { sheds: items };
+  });
+
+  app.post('/api/v1/farms/:farmId/sheds', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const body = CreateShedSchema.parse(req.body);
+    const shed = await ShedModel.create({ ...body, farmId });
+    await ThresholdModel.create({ farmId, shedId: shed._id });
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'shed.create',
+      entityType: 'shed',
+      entityId: String(shed._id),
+      summary: `Created shed ${shed.name} (${shed.capacityBirds} birds)`,
+    });
+    return reply.status(201).send({ shed: { id: String(shed._id), ...body } });
+  });
+
+  // ── PROFILES ───────────────────────────────────────────────────────────────
+  app.get('/api/v1/farms/:farmId/profiles', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const profiles = await ProfileModel.find({ farmId }).sort({ createdAt: -1 }).lean<any[]>();
+    return { profiles: profiles.map((p) => ({ ...p, id: String(p._id) })) };
+  });
+
+  app.post('/api/v1/farms/:farmId/profiles', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const body = CreateProfileSchema.parse(req.body);
+    const profile = await ProfileModel.create({ ...body, farmId });
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'profile.create',
+      entityType: 'profile',
+      entityId: String(profile._id),
+      summary: `Created profile ${profile.name} (verified: ${profile.verified})`,
+    });
+    return reply.status(201).send({ profile: { ...profile.toObject(), id: String(profile._id) } });
+  });
+
+  // ── BATCHES & SALE LOTS ────────────────────────────────────────────────────
+  app.get('/api/v1/farms/:farmId/batches', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const batches = await BatchModel.find({ farmId }).populate('shedId', 'name').sort({ createdAt: -1 }).lean<any[]>();
+    const results = await Promise.all(
+      batches.map(async (b) => {
+        const kpi = await computeBatchKpis(farmId, String(b._id));
+        return {
+          id: String(b._id),
+          shedId: String((b.shedId as any)?._id ?? b.shedId),
+          shedName: (b.shedId as any)?.name ?? '',
+          name: b.name,
+          birdType: b.birdType,
+          breed: b.breed,
+          placedCount: b.placedCount,
+          placementDate: b.placementDate,
+          targetHarvestDay: b.targetHarvestDay,
+          status: b.status,
+          dayAge: computeBatchDayAge(b.placementDate),
+          kpi,
+        };
+      }),
+    );
+    return { batches: results };
+  });
+
+  app.post('/api/v1/farms/:farmId/batches', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const body = CreateBatchSchema.parse(req.body);
+    const shed = await ShedModel.findOne({ _id: body.shedId, farmId }).lean<any>();
+    if (!shed) throw new ApiError(404, 'SHED_NOT_FOUND', 'Shed not found in this farm', 'इस फार्म में शेड नहीं मिला');
+    const batch = await BatchModel.create({
+      ...body,
+      farmId,
+      status: body.birdType === 'layer' ? 'rearing' : 'brooding',
+    });
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'batch.create',
+      entityType: 'batch',
+      entityId: String(batch._id),
+      summary: `Placed batch ${batch.name} (${batch.placedCount} ${batch.breed})`,
+    });
+    return reply.status(201).send({ batch: { id: String(batch._id), ...body, status: batch.status } });
+  });
+
+  app.get('/api/v1/farms/:farmId/batches/:batchId/kpis', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId, batchId } = req.params as { farmId: string; batchId: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const kpis = await computeBatchKpis(farmId, batchId);
+    if (!kpis) throw new ApiError(404, 'BATCH_NOT_FOUND', 'Batch not found', 'बैच नहीं मिला');
+    return { kpis };
+  });
+
+  app.post('/api/v1/farms/:farmId/batches/:batchId/sale-lots', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId, batchId } = req.params as { farmId: string; batchId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const body = CreateSaleLotSchema.parse(req.body);
+    const saleLot = await SaleLotModel.create({ ...body, farmId, batchId, createdByUserId: ctx.userId });
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'batch.sale_lot',
+      entityType: 'sale_lot',
+      entityId: String(saleLot._id),
+      summary: `Recorded sale lot of ${body.birdsCount} birds (${Math.round(body.totalLiveWeightGrams / 1000)} kg)`,
+    });
+    return reply.status(201).send({ saleLot: { ...saleLot.toObject(), id: String(saleLot._id) } });
+  });
+
+  app.post('/api/v1/farms/:farmId/batches/:batchId/close', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId, batchId } = req.params as { farmId: string; batchId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const batch = await BatchModel.findOneAndUpdate(
+      { _id: batchId, farmId },
+      { status: 'closed', closedAt: new Date(), $inc: { version: 1 } },
+      { new: true },
+    ).lean<any>();
+    if (!batch) throw new ApiError(404, 'BATCH_NOT_FOUND', 'Batch not found', 'बैच नहीं मिला');
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'batch.close',
+      entityType: 'batch',
+      entityId: batchId,
+      summary: `Closed batch ${batch.name}`,
+    });
+    return { ok: true, status: 'closed' };
+  });
+
+  // ── OFFLINE-SAFE LOGS & WEIGHT SAMPLES ─────────────────────────────────────
+  app.get('/api/v1/farms/:farmId/logs', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    const { batchId } = req.query as { batchId?: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const filter: Record<string, unknown> = { farmId };
+    if (batchId) filter.batchId = batchId;
+    const logs = await LogEntryModel.find(filter).sort({ localDate: -1, createdAt: -1 }).limit(150).lean<any[]>();
+    return { logs: logs.map((l) => ({ ...l, id: String(l._id) })) };
+  });
+
+  app.post('/api/v1/farms/:farmId/logs', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, WRITE_LOG_ROLES);
+    const body = CreateLogEntrySchema.parse(req.body);
+    const existing = await LogEntryModel.findOne({ entryId: body.entryId }).lean<any>();
+    if (existing) {
+      return reply.status(200).send({ duplicate: true, log: { ...existing, id: String(existing._id) } });
+    }
+    const log = await LogEntryModel.create({ ...body, farmId, createdByUserId: ctx.userId });
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: `log.${body.type}`,
+      entityType: 'log_entry',
+      entityId: String(log._id),
+      summary: `Logged ${body.type}: ${body.valueInt} ${body.unit} (${body.localDate})`,
+    });
+    const kpi = await computeBatchKpis(farmId, body.batchId);
+    io.to(`farm:${farmId}`).emit('batch:kpi', { batchId: body.batchId, kpi });
+    return reply.status(201).send({ duplicate: false, log: { ...log.toObject(), id: String(log._id) }, kpi });
+  });
+
+  app.post('/api/v1/farms/:farmId/sync/logs', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, WRITE_LOG_ROLES);
+    const body = SyncLogsBatchSchema.parse(req.body);
+    const results: Array<{ entryId: string; status: 'applied' | 'duplicate' | 'rejected'; reason?: string }> = [];
+    for (const entry of body.entries) {
+      const existing = await LogEntryModel.findOne({ entryId: entry.entryId }).lean<any>();
+      if (existing) {
+        results.push({ entryId: entry.entryId, status: 'duplicate' });
+        continue;
+      }
+      try {
+        await LogEntryModel.create({ ...entry, farmId, createdByUserId: ctx.userId });
+        results.push({ entryId: entry.entryId, status: 'applied' });
+      } catch (e) {
+        results.push({ entryId: entry.entryId, status: 'rejected', reason: (e as Error).message });
+      }
+    }
+    return { results };
+  });
+
+  app.get('/api/v1/farms/:farmId/weight-samples', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    const { batchId } = req.query as { batchId?: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const filter: Record<string, unknown> = { farmId };
+    if (batchId) filter.batchId = batchId;
+    const samples = await WeightSampleModel.find(filter).sort({ dayAge: 1, createdAt: -1 }).lean<any[]>();
+    return { samples: samples.map((s) => ({ ...s, id: String(s._id) })) };
+  });
+
+  app.post('/api/v1/farms/:farmId/weight-samples', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, WRITE_LOG_ROLES);
+    const body = CreateWeightSampleSchema.parse(req.body);
+
+    let avgWeightGrams = 0;
+    let uniformityPct: number | undefined;
+    let cvPct: number | undefined;
+    let totalWeightGrams = body.totalWeightGrams;
+
+    if (body.individualWeightsGrams && body.individualWeightsGrams.length > 0) {
+      const u = computeUniformity(body.individualWeightsGrams);
+      if (u) {
+        avgWeightGrams = u.meanGrams;
+        uniformityPct = u.uniformityPct;
+        cvPct = u.cvPct;
+        totalWeightGrams = body.individualWeightsGrams.reduce((a, b) => a + b, 0);
+      }
+    } else if (body.totalWeightGrams && body.sampleCount > 0) {
+      avgWeightGrams = Math.round(body.totalWeightGrams / body.sampleCount);
+      if (body.withinTenPctCount !== undefined) {
+        uniformityPct = Math.round((body.withinTenPctCount / body.sampleCount) * 10000) / 100;
+      }
+    } else {
+      throw new ApiError(400, 'MISSING_WEIGHT_INPUT', 'Provide totalWeightGrams or individualWeightsGrams', 'कुल वज़न या व्यक्तिगत वज़न दर्ज करें');
+    }
+
+    const sample = await WeightSampleModel.create({
+      ...body,
+      farmId,
+      avgWeightGrams,
+      totalWeightGrams,
+      uniformityPct,
+      cvPct,
+      createdByUserId: ctx.userId,
+    });
+    return reply.status(201).send({ sample: { ...sample.toObject(), id: String(sample._id) } });
+  });
+
+  // ── IoT DEVICES, CLAIM CODES, CREDENTIALS, TELEMETRY ───────────────────────
+  app.get('/api/v1/farms/:farmId/devices', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const devices = await DeviceModel.find({ farmId }).populate('shedId', 'name').sort({ createdAt: -1 }).lean<any[]>();
+    return {
+      mqttConfigured: env.MQTT_ENABLED,
+      mqttUrl: env.MQTT_URL,
+      devices: devices.map((d) => ({
+        id: String(d._id),
+        deviceId: d.deviceId,
+        shedId: String((d.shedId as any)?._id ?? d.shedId),
+        shedName: (d.shedId as any)?.name ?? '',
+        name: d.name,
+        deviceType: d.deviceType,
+        hardwareSerial: d.hardwareSerial,
+        firmwareVersion: d.firmwareVersion,
+        sensorNodes: d.sensorNodes,
+        mqttTopic: d.mqttTopic,
+        status: d.status,
+        lastSeenAt: d.lastSeenAt,
+        lastReading: d.lastReading,
+      })),
+    };
+  });
+
+  app.post('/api/v1/farms/:farmId/devices/claim-code', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, DEVICE_MANAGE_ROLES);
+    const body = CreateClaimCodeSchema.parse(req.body);
+    const shed = await ShedModel.findOne({ _id: body.shedId, farmId }).lean<any>();
+    if (!shed) throw new ApiError(404, 'SHED_NOT_FOUND', 'Shed not found', 'शेड नहीं मिला');
+
+    const deviceId = `dev_${randomToken(6)}`;
+    const deviceSecret = randomToken(24);
+    const claimCode = generateClaimCode();
+    const mqttTopic = `farm/${farmId}/shed/${body.shedId}/device/${deviceId}/telemetry`;
+
+    const device = await DeviceModel.create({
+      farmId,
+      shedId: body.shedId,
+      deviceId,
+      name: body.deviceName,
+      deviceType: body.deviceType,
+      sensorNodes: body.sensorNodes,
+      secretHash: sha256(deviceSecret),
+      mqttTopic,
+      status: 'pending_claim',
+    });
+
+    await ClaimCodeModel.create({
+      codeHash: sha256(claimCode),
+      farmId,
+      shedId: body.shedId,
+      deviceDocId: device._id,
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'device.provision_created',
+      entityType: 'device',
+      entityId: deviceId,
+      summary: `Created claim code for ${body.deviceName} (${body.deviceType})`,
+    });
+
+    return reply.status(201).send({
+      deviceId,
+      deviceSecret, // Shown ONCE for provisioning into hardware / gateway
+      claimCode,
+      mqttTopic,
+      httpIngestEndpoint: '/api/v1/iot/telemetry',
+      expiresInHours: 24,
+    });
+  });
+
+  // Device self-claim using one-time claim code
+  app.post('/api/v1/iot/claim', async (req) => {
+    const body = DeviceClaimSchema.parse(req.body);
+    const claim = await ClaimCodeModel.findOne({
+      codeHash: sha256(body.claimCode),
+      used: false,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!claim) throw new ApiError(400, 'INVALID_CLAIM_CODE', 'Claim code invalid or expired', 'क्लेम कोड अमान्य या समाप्त');
+
+    claim.used = true;
+    await claim.save();
+
+    const newSecret = randomToken(24);
+    const device = await DeviceModel.findByIdAndUpdate(
+      claim.deviceDocId,
+      {
+        hardwareSerial: body.hardwareSerial,
+        firmwareVersion: body.firmwareVersion ?? '1.0.0',
+        secretHash: sha256(newSecret),
+        status: 'online',
+        lastSeenAt: new Date(),
+      },
+      { new: true },
+    ).lean<any>();
+
+    return {
+      deviceId: device!.deviceId,
+      deviceSecret: newSecret,
+      mqttTopic: device!.mqttTopic,
+      farmId: String(device!.farmId),
+      shedId: String(device!.shedId),
+    };
+  });
+
+  // HTTP IoT telemetry ingestion endpoint (authenticated via x-device-secret header)
+  app.post('/api/v1/iot/telemetry', async (req, reply) => {
+    const body = TelemetryPayloadSchema.parse(req.body);
+    const deviceSecret = req.headers['x-device-secret'];
+    if (typeof deviceSecret !== 'string' || !deviceSecret) {
+      throw new ApiError(401, 'MISSING_DEVICE_SECRET', 'Missing x-device-secret header', 'डिवाइस सीक्रेट हेडर आवश्यक है');
+    }
+    const device = await DeviceModel.findOne({ deviceId: body.deviceId }).lean<any>();
+    if (!device || device.status === 'revoked') {
+      throw new ApiError(401, 'UNKNOWN_DEVICE', 'Device not registered or revoked', 'डिवाइस पंजीकृत नहीं या रद्द है');
+    }
+    if (!timingSafeHexEqual(device.secretHash, sha256(deviceSecret))) {
+      throw new ApiError(401, 'INVALID_DEVICE_SECRET', 'Invalid device secret', 'अमान्य डिवाइस सीक्रेट');
+    }
+
+    const result = await ingestTelemetry(body, 'http', io);
+    return reply.status(result.accepted ? 202 : 200).send(result);
+  });
+
+  app.post('/api/v1/farms/:farmId/devices/:deviceId/revoke', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId, deviceId } = req.params as { farmId: string; deviceId: string };
+    await requireFarmRole(ctx.userId, farmId, DEVICE_MANAGE_ROLES);
+    const device = await DeviceModel.findOneAndUpdate(
+      { farmId, deviceId },
+      { status: 'revoked' },
+      { new: true },
+    ).lean<any>();
+    if (!device) throw new ApiError(404, 'DEVICE_NOT_FOUND', 'Device not found', 'डिवाइस नहीं मिला');
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'device.revoked',
+      entityType: 'device',
+      entityId: deviceId,
+      summary: `Revoked device credentials for ${device.name}`,
+    });
+    return { ok: true, status: 'revoked' };
+  });
+
+  app.get('/api/v1/farms/:farmId/sheds/:shedId/readings', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId, shedId } = req.params as { farmId: string; shedId: string };
+    const { hours = '24' } = req.query as { hours?: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const windowHours = Math.min(Math.max(Number(hours) || 24, 1), 168);
+    const since = new Date(Date.now() - windowHours * 3600 * 1000);
+    const raw = await ReadingModel.find({ farmId, shedId, ts: { $gte: since } }).sort({ ts: 1 }).limit(1000).lean<any[]>();
+
+    const mapped = raw.map((r) => ({
+      ts: r.ts.toISOString(),
+      x: r.ts.getTime(),
+      y: r.tempC ?? 0,
+      tempC: r.tempC,
+      humidityPct: r.humidityPct,
+      ammoniaPpm: r.ammoniaPpm,
+      quality: r.quality,
+    }));
+    const readings = mapped.length > 180 ? lttbDownsample(mapped, 180) : mapped;
+    return { readings, totalRaw: raw.length };
+  });
+
+  // ── ALERTS, THRESHOLDS & CONTROL OVERRIDES ─────────────────────────────────
+  app.get('/api/v1/farms/:farmId/alerts', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const alerts = await AlertModel.find({ farmId }).populate('shedId', 'name').sort({ createdAt: -1 }).limit(100).lean<any[]>();
+    return {
+      alerts: alerts.map((a) => ({
+        id: String(a._id),
+        shedId: String((a.shedId as any)?._id ?? a.shedId),
+        shedName: (a.shedId as any)?.name ?? '',
+        severity: a.severity,
+        ruleKey: a.ruleKey,
+        state: a.state,
+        titleEn: a.titleEn,
+        titleHi: a.titleHi,
+        messageEn: a.messageEn,
+        messageHi: a.messageHi,
+        currentValue: a.currentValue,
+        limitValue: a.limitValue,
+        unit: a.unit,
+        createdAt: a.createdAt,
+        acknowledgedAt: a.acknowledgedAt,
+        resolvedAt: a.resolvedAt,
+      })),
+    };
+  });
+
+  app.post('/api/v1/farms/:farmId/alerts/:alertId/ack', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId, alertId } = req.params as { farmId: string; alertId: string };
+    await requireFarmRole(ctx.userId, farmId, WRITE_LOG_ROLES);
+    const alert = await AlertModel.findOneAndUpdate(
+      { _id: alertId, farmId },
+      { state: 'acknowledged', acknowledgedByUserId: ctx.userId, acknowledgedAt: new Date() },
+      { new: true },
+    ).lean<any>();
+    if (!alert) throw new ApiError(404, 'ALERT_NOT_FOUND', 'Alert not found', 'अलर्ट नहीं मिला');
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'alert.acknowledge',
+      entityType: 'alert',
+      entityId: alertId,
+      summary: `Acknowledged alert: ${alert.titleEn}`,
+    });
+    io.to(`farm:${farmId}`).emit('alert:update', alert);
+    return { ok: true, state: alert.state };
+  });
+
+  app.post('/api/v1/farms/:farmId/alerts/:alertId/resolve', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId, alertId } = req.params as { farmId: string; alertId: string };
+    await requireFarmRole(ctx.userId, farmId, WRITE_LOG_ROLES);
+    const alert = await AlertModel.findOneAndUpdate(
+      { _id: alertId, farmId },
+      { state: 'resolved', resolvedAt: new Date() },
+      { new: true },
+    ).lean<any>();
+    if (!alert) throw new ApiError(404, 'ALERT_NOT_FOUND', 'Alert not found', 'अलर्ट नहीं मिला');
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'alert.resolve',
+      entityType: 'alert',
+      entityId: alertId,
+      summary: `Resolved alert: ${alert.titleEn}`,
+    });
+    io.to(`farm:${farmId}`).emit('alert:update', alert);
+    return { ok: true, state: alert.state };
+  });
+
+  app.put('/api/v1/farms/:farmId/sheds/:shedId/thresholds', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId, shedId } = req.params as { farmId: string; shedId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const body = ThresholdOverrideSchema.parse(req.body);
+    const doc = await ThresholdModel.findOneAndUpdate(
+      { farmId, shedId },
+      { $set: body },
+      { new: true, upsert: true },
+    ).lean<any>();
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'threshold.updated',
+      entityType: 'threshold',
+      entityId: shedId,
+      summary: `Updated alert thresholds for shed ${shedId}`,
+    });
+    return { threshold: doc };
+  });
+
+  app.post('/api/v1/farms/:farmId/cmd/actuator', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const body = ActuatorCommandSchema.parse(req.body);
+
+    const onlineGateway = await DeviceModel.findOne({
+      farmId,
+      shedId: body.shedId,
+      status: 'online',
+      deviceType: { $in: ['climate_gateway', 'feeder_controller'] },
+    }).lean<any>();
+
+    const deliveryStatus = onlineGateway ? 'queued' : 'no_gateway_connected';
+    const action = await ControlActionModel.create({
+      farmId,
+      shedId: body.shedId,
+      actuator: body.actuator,
+      targetState: body.targetState,
+      durationMinutes: body.durationMinutes,
+      reason: body.reason,
+      deliveryStatus,
+      expiresAt: new Date(Date.now() + body.durationMinutes * 60 * 1000),
+      requestedByUserId: ctx.userId,
+    });
+
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'control.override',
+      entityType: 'control_action',
+      entityId: String(action._id),
+      summary: `${body.actuator} -> ${body.targetState} (${deliveryStatus}): ${body.reason}`,
+    });
+
+    return reply.status(202).send({
+      action: { ...action.toObject(), id: String(action._id) },
+      warning:
+        deliveryStatus === 'no_gateway_connected'
+          ? 'No IoT gateway connected to this shed. Manual safety control remains independent of software.'
+          : undefined,
+    });
+  });
+
+  // ── REPORTS, EXPORT & AUDIT VERIFIER ───────────────────────────────────────
+  app.get('/api/v1/farms/:farmId/audit', async (req) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
+    const [logs, integrity] = await Promise.all([
+      AuditLogModel.find({ farmId }).sort({ seq: -1 }).limit(100).lean<any[]>(),
+      verifyFarmAuditChain(farmId),
+    ]);
+    return { integrity, logs: logs.map((l) => ({ ...l, id: String(l._id) })) };
+  });
+
+  app.get('/api/v1/farms/:farmId/reports/export.csv', async (req, reply) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const logs = await LogEntryModel.find({ farmId }).sort({ localDate: -1 }).limit(500).lean<any[]>();
+    const header = 'date,type,value,unit,causeTag,feedType,note\n';
+    const rows = logs
+      .map((l) =>
+        [
+          l.localDate,
+          l.type,
+          l.valueInt,
+          l.unit,
+          JSON.stringify(l.causeTag ?? ''),
+          JSON.stringify(l.feedType ?? ''),
+          JSON.stringify(l.note ?? ''),
+        ].join(','),
+      )
+      .join('\n');
+    await appendAuditLog({
+      farmId,
+      actorUserId: ctx.userId,
+      action: 'report.export_csv',
+      entityType: 'farm',
+      entityId: farmId,
+      summary: `Exported ${logs.length} log entries as CSV`,
+    });
+    reply.header('Content-Type', 'text/csv; charset=utf-8');
+    reply.header('Content-Disposition', 'attachment; filename="flockline-logs.csv"');
+    return reply.send(header + rows);
+  });
+
+  await app.listen({ port: env.API_PORT, host: env.API_HOST });
+  app.log.info(`🚀 FlockLine API running on http://localhost:${env.API_PORT}`);
+}
+
+start().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
