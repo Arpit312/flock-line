@@ -5,7 +5,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build:shared && pnpm build:api
+    buildCommand: pnpm install --frozen-lockfile && pnpm build:shared && pnpm build:api
     startCommand: pnpm --filter @poultry/api start
     healthCheckPath: /health/live
     envVars:
@@ -50,7 +50,7 @@ services:
     runtime: node
     plan: free
     region: singapore
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build:shared && pnpm build:web
+    buildCommand: pnpm install --frozen-lockfile && pnpm build:shared && pnpm build:web
     startCommand: pnpm --filter @poultry/web exec next start -H 0.0.0.0 -p ${PORT:-3000}
     envVars:
       - key: NODE_ENV
