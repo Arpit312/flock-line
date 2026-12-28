@@ -111,20 +111,24 @@ function setAuthCookies(reply: any, accessToken: string, refreshToken: string) {
   reply.setCookie('fl_access', accessToken, {
     httpOnly: true,
     secure,
-    sameSite: 'lax',
+    sameSite: secure ? 'none' : 'lax',
     path: '/',
     maxAge: 15 * 60,
   });
   reply.setCookie('fl_refresh', refreshToken, {
     httpOnly: true,
     secure,
-    sameSite: 'lax',
+    sameSite: secure ? 'none' : 'lax',
     path: '/api/v1/auth',
     maxAge: 30 * 24 * 60 * 60,
   });
 }
 
-async function start() {
+let initialized = false;
+
+export async function initializeApp() {
+  if (initialized) return app;
+  initialized = true;
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, {
     origin: env.WEB_ORIGIN.split(',').map((s) => s.trim()),
@@ -1435,11 +1439,20 @@ async function start() {
     return reply.send(header + rows);
   });
 
+  return app;
+}
+
+export async function startServer() {
+  await initializeApp();
   await app.listen({ port: env.API_PORT, host: env.API_HOST });
   app.log.info(`🚀 FlockLine API running on http://localhost:${env.API_PORT}`);
 }
 
-start().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+export { app };
+
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

@@ -2,6 +2,12 @@
 
 FlockLine is a full-stack smart poultry farm management, climate monitoring, and IoT telemetry platform designed for commercial broiler and layer operations. Built as a TypeScript monorepo with real API/database workflows, bilingual **English + हिंदी** support, and live sensor streaming.
 
+## Production
+
+- Web: https://flock-line.vercel.app
+- MongoDB API: https://flockline-api.vercel.app
+- Database: MongoDB Atlas (`smart_poultry`)
+
 ---
 
 ## Key Features

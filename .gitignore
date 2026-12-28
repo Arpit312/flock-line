@@ -12,3 +12,6 @@ coverage
 playwright-report
 test-results
 docs/qa/ui/*.webm
+
+.vercel
+.env*
