@@ -50,11 +50,11 @@ export function PrimaryButton({
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className={`group inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-[10px] bg-primary text-on-shell text-sm font-medium transition-all duration-150 hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.96] disabled:opacity-50 disabled:pointer-events-none cursor-pointer will-change-transform ${className}`}
+      className={`group inline-flex items-center justify-center gap-2 whitespace-nowrap px-4 py-2.5 rounded-[10px] bg-primary text-on-shell text-sm font-medium transition-[transform,box-shadow,opacity] duration-150 hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.97] disabled:opacity-50 disabled:pointer-events-none cursor-pointer will-change-transform ${className}`}
     >
-      <span>{children}</span>
+      <span className="inline-flex items-center gap-2">{children}</span>
       {withArrow && (
-        <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-1" />
+        <ArrowRight className="w-4 h-4 shrink-0 transition-transform duration-150 group-hover:translate-x-1" />
       )}
     </button>
   );
@@ -78,7 +78,7 @@ export function SecondaryButton({
       type={type}
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-[9px] bg-surface border border-line text-ink text-sm font-medium transition-colors hover:bg-page active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none cursor-pointer ${className}`}
+      className={`inline-flex items-center justify-center gap-2 whitespace-nowrap px-3.5 py-2 rounded-[9px] bg-surface border border-line text-ink text-sm font-medium transition-colors duration-150 hover:bg-page active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none cursor-pointer ${className}`}
     >
       {children}
     </button>

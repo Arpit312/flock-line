@@ -9,6 +9,18 @@ export default defineConfig({
       '@': path.resolve(__dirname, 'src'),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
+          motion: ['motion'],
+          charts: ['recharts'],
+          firebase: ['firebase/app', 'firebase/auth'],
+        },
+      },
+    },
+  },
   server: {
     port: 3000,
   },

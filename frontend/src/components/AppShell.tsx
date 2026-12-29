@@ -155,7 +155,7 @@ export function AppShell({
                   {active && (
                     <motion.span
                       layoutId="nav-pill"
-                      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                      transition={{ type: 'spring', stiffness: 520, damping: 38, mass: 0.7 }}
                       className="absolute inset-0 rounded-[10px] bg-shell-selected"
                     />
                   )}
@@ -319,9 +319,9 @@ export function AppShell({
           <motion.div
             key={pathname}
             className="will-change-transform"
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 5 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, ease: FL_EASE }}
+            transition={{ duration: 0.16, ease: FL_EASE }}
           >
             {children}
           </motion.div>

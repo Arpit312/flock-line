@@ -6,6 +6,7 @@ import { MotionConfig } from 'motion/react';
 import { io, type Socket } from 'socket.io-client';
 import { I18nProvider } from '@/lib/i18n';
 import {
+  API_BASE,
   apiFetch,
   getAccessToken,
   getActiveFarmId,
@@ -74,6 +75,28 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   const refreshMe = async () => {
     try {
       setAuthError(null);
+      // Avoid a wasted 401 round-trip when accessToken is not yet in memory
+      if (!getAccessToken()) {
+        try {
+          const r = await fetch(`${API_BASE.replace(/\/+$/, '')}/api/v1/auth/refresh`, {
+            method: 'POST',
+            credentials: 'include',
+          });
+          if (r.ok) {
+            const refData = await r.json();
+            if (refData?.accessToken) {
+              setAccessToken(refData.accessToken);
+            }
+          }
+        } catch {
+          // fall through
+        }
+        if (!getAccessToken()) {
+          setUser(null);
+          setFarms([]);
+          return;
+        }
+      }
       const data = await apiFetch<{ user: UserSummary; farms: FarmSummary[] }>('/api/v1/me');
       setUser(data.user);
       setFarms(data.farms);
@@ -105,6 +128,8 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const token = getAccessToken();
     if (!user || !token || !activeFarmIdState) return;
+    // Vercel Serverless does not keep persistent WebSockets open; avoid futile retry loops
+    if (WS_BASE.includes('.vercel.app')) return;
     const s = io(WS_BASE, {
       auth: { token },
       transports: ['websocket', 'polling'],
@@ -180,9 +205,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 15_000,
+            staleTime: 60_000,
+            gcTime: 10 * 60_000,
             retry: 1,
             refetchOnWindowFocus: false,
+            refetchOnMount: false,
           },
         },
       }),
