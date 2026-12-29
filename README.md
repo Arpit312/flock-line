@@ -1,77 +1,68 @@
 # FlockLine — Smart Poultry Climate & FCR Platform
 
-FlockLine is a full-stack MERN smart poultry farm management, climate monitoring, and IoT telemetry platform designed for commercial broiler and layer operations. Built as a TypeScript monorepo with React/Vite, Express, MongoDB/Mongoose, bilingual **English + हिंदी** support, and live sensor streaming.
-
-## Production
-
-- Web: https://flock-line.vercel.app
-- MongoDB API: https://flockline-api.vercel.app
-- Database: MongoDB Atlas (`smart_poultry`)
+FlockLine is a full-stack **MERN** web application for poultry farm management, climate monitoring, daily flock tracking, and IoT telemetry. It supports both **English** and **Hindi (हिंदी)** with a responsive interface built for desktop and mobile devices.
 
 ---
 
-## Key Features
+## Features
 
-- **Real Data, Zero Mock Rows** — Every screen queries the live Fastify API / MongoDB or renders an honest empty state.
-- **IoT-Ready Telemetry** — Provision one-time claim codes, hashed device secrets, and MQTT topic ACLs. Stream temperature, humidity, and ammonia over **MQTT** or **HTTP** (`POST /api/v1/iot/telemetry`) with anti-replay bitmap protection and real-time **Socket.io** broadcasts.
-- **Bilingual Experience (EN + हिंदी)** — Instant English / Devanagari Hindi toggle across navigation, forms, and insights.
-- **Precision Flock Analytics** — Formula-transparent FCR, EPEF, mortality, feed ledgers, weight sampling uniformity / CV%, and partial sale lots (thinning).
-- **Security & Auditability** — Role-based tenant isolation, rotating refresh tokens, AES-256 PII encryption, blind-indexed phone lookups, and a SHA-256 tamper-evident audit hash chain.
-- **Authentication Options** — Mobile OTP (dev console / Firebase Phone Auth) and Email OTP (SMTP).
-- **Editorial UI & Motion** — Warm off-white (`#F5F3F1`) canvas, deep aubergine shell (`#3C2046`), inset white main panel, peach/orange accents (`#FFDBBA` / `#FBAC73`), smooth Motion animations, and looping product showcase videos on the landing page.
+- **Real-Time Farm Operations** — Manage farms, sheds, batches, daily logs, alerts, and breed climate curves backed by MongoDB.
+- **IoT Telemetry Support** — Connect field sensor gateways via **HTTP** or **MQTT** with claim-code provisioning, device credentials, and anti-replay protection.
+- **Formula-Transparent Analytics** — Track mortality, feed usage, weight uniformity (CV%), thinning/sale lots, FCR, and EPEF.
+- **Authentication & Access Control** — Password-based JWT login (Email or Mobile Number), OTP-verified registration, rotating `HttpOnly` refresh cookies, and role-based farm access.
+- **Auditability & Export** — CSV log exports and SHA-256 tamper-evident audit hash verification.
+- **Bilingual UI (EN + हिंदी)** — Instant language switching and high-contrast sunlight mode for field use.
+- **Security Hardened** — Strict Zod input validation, Helmet security headers (CSP, HSTS, `X-Frame-Options: DENY`), CORS origin allow-listing, rate limiting, and `scrypt` password hashing.
 
 ---
 
-## Monorepo Structure
+## Tech Stack (MERN)
+
+- **MongoDB** — Mongoose 9 (MongoDB Atlas or local replica set)
+- **Express.js** — Express 5 REST API with Socket.IO and MQTT support
+- **React** — React 19, Vite 7, React Router 7, Tailwind CSS v4, TanStack Query, Recharts, Motion
+- **Node.js** — Node.js `>= 22`, TypeScript, pnpm workspaces
+
+---
+
+## Project Structure
 
 ```text
-frontend/              React 19 + Vite + React Router + Tailwind CSS v4 + TanStack Query + Motion + Recharts
-backend/               Node.js + TypeScript + Express + MongoDB (Mongoose) + Socket.io + MQTT
-packages/
-  shared/              Domain logic, Zod schemas, FCR/EPEF formulas, anti-replay, LTTB downsampling + unit tests
-tools/
-  sensor-simulator/    Dev-only IoT telemetry simulator
-infra/
-  docker-compose.dev.yml   MongoDB replica set, Redis, and EMQX MQTT broker
-docs/                  MASTER.md, UI-GUIDE.md, DECISIONS.md, PROGRESS.md, SECURITY.md
-start-flockline.bat    One-click Windows launcher for local development
+frontend/              React 19 + Vite SPA (UI, routing, charts, i18n)
+backend/               Express 5 + MongoDB + Socket.IO + MQTT API server
+packages/shared/       Shared Zod schemas, poultry formulas, and unit tests
+tools/sensor-simulator/  Development IoT telemetry simulator
+infra/                 Local Docker Compose services (MongoDB, Redis, EMQX)
+api/                   Serverless entry wrapper for deployment
 ```
 
 ---
 
-## Web App Routes (`apps/web/src/app`)
+## Application Routes
 
 | Route | Description |
 |---|---|
-| `/` | Landing page with product frame preview, looping IoT & farm videos, and bilingual switch |
-| `/login` | Split editorial sign-in with Email OTP and Mobile OTP (Firebase SMS / Dev mode) |
-| `/onboarding` | 3-step setup wizard: **Farm → Shed → Batch** |
-| `/dashboard` | Farm command center with timeline grid, offline hatched states, and live Socket.io advisory panel |
-| `/sheds` | Shed management, 24h climate charts, manual override safety state, and alert thresholds |
-| `/batches` | Batch placement, thinning / partial sales, and KPI tiles with formula popovers |
-| `/logs` | Touch-friendly stepper daily logs (mortality, feed, expenses) and weight sampling |
-| `/alerts` | Real-time alert lifecycle (`triggered → acknowledged → resolved`) |
-| `/devices` | **IoT Device Connection Center** (claim codes, MQTT ACLs, HTTP curl examples, revoke) |
-| `/profiles` | Age-wise climate & breed curves with draft verification flags |
-| `/reports` | CSV export and SHA-256 audit hash chain verifier |
-| `/settings` | Profile, EN / हिंदी switch, high-contrast sunlight mode, and logout |
+| `/` | Landing page |
+| `/login` | Login (Email/Phone + Password) and OTP-verified Register |
+| `/onboarding` | Farm → Shed → Batch setup wizard |
+| `/dashboard` | Farm overview timeline and advisory panel |
+| `/sheds` | Shed management, climate charts, and thresholds |
+| `/batches` | Batch tracking, sale lots, and FCR / EPEF KPIs |
+| `/logs` | Daily mortality, feed, expense, and weight logs |
+| `/alerts` | Alert lifecycle management |
+| `/devices` | IoT gateway provisioning and status |
+| `/profiles` | Age-wise climate and breed curves |
+| `/reports` | CSV export and audit chain verification |
+| `/settings` | Profile, language, display mode, and logout |
 
 ---
 
-## Tech Stack
-
-- **Frontend:** Next.js 15, React 19, TypeScript, Tailwind CSS v4, Motion, TanStack Query, Recharts, Lucide Icons, Socket.io Client, Firebase Auth
-- **Backend:** Fastify, TypeScript, MongoDB (Mongoose), Redis, Socket.io, MQTT, Zod, Nodemailer
-- **Tooling:** pnpm workspaces, Node.js `>= 22`, Docker Compose
-
----
-
-## Quick Start
+## Getting Started
 
 ### Prerequisites
 - Node.js `>= 22`
 - pnpm `>= 10`
-- Docker (for MongoDB RS, Redis, and EMQX) or your own MongoDB instance
+- MongoDB instance (local or hosted)
 
 ### 1. Install dependencies
 ```bash
@@ -79,82 +70,52 @@ pnpm install
 ```
 
 ### 2. Configure environment variables
-Copy `.env.example` to `.env` and fill in your secrets:
+Copy `.env.example` to `.env` and configure the required values for your environment:
 ```bash
 cp .env.example .env
 ```
-Create `apps/web/.env.local` for the web client:
+
+For local frontend development, create `frontend/.env.local` with:
 ```env
-NEXT_PUBLIC_API_URL=http://localhost:4000
-NEXT_PUBLIC_WS_URL=http://localhost:4000
+VITE_API_URL=http://localhost:4000
+VITE_WS_URL=http://localhost:4000
 ```
 
-> **Note:** Real `.env` and `.env.local` files are gitignored. Never commit credentials or private keys.
-
-### 3. Start local infrastructure (optional if using hosted DB/Redis)
+### 3. Run in development
 ```bash
-pnpm infra:up
+pnpm dev:api   # Starts backend API on http://localhost:4000
+pnpm dev:web   # Starts frontend dev server on http://localhost:3000
 ```
 
-### 4. Build shared package & run tests
-```bash
-pnpm build:shared
-pnpm test
-```
+*(Optional local infrastructure via Docker: `pnpm infra:up` / `pnpm infra:down`)*
 
-### 5. Start API and Web apps
-In separate terminals:
+### 4. Build and test
 ```bash
-pnpm dev:api   # http://localhost:4000
-pnpm dev:web   # http://localhost:3000
-```
-
-On Windows, you can also run `start-flockline.bat`.
-
-### 6. Production build
-```bash
-pnpm build
+pnpm build     # Builds shared, backend, and frontend
+pnpm test      # Runs shared formula unit tests
 ```
 
 ---
 
-## Testing with the IoT Sensor Simulator
+## Available Scripts
 
-1. Sign in and complete `/onboarding` (create a farm, shed, and batch).
-2. Open `/devices` and generate a device claim code to obtain `DEVICE_ID` and `DEVICE_SECRET`.
-3. Run the dev simulator:
-   ```bash
-   DEVICE_ID=dev_xxx DEVICE_SECRET=xxx MODE=normal pnpm sim
-   ```
-
----
-
-## Common Scripts
-
-| Script | Purpose |
+| Command | Description |
 |---|---|
-| `pnpm dev:api` | Run Fastify API in dev mode |
-| `pnpm dev:web` | Run Next.js web app in dev mode |
-| `pnpm build` | Build `shared`, `api`, and `web` |
-| `pnpm build:web` | Build only the web app |
-| `pnpm typecheck` | Run TypeScript typechecking across workspaces |
-| `pnpm test` | Run shared domain formula unit tests |
-| `pnpm infra:up` / `pnpm infra:down` | Start / stop Docker dev services |
-| `pnpm sim` | Start the dev IoT sensor simulator |
+| `pnpm dev:api` | Start Express backend in watch mode |
+| `pnpm dev:web` | Start Vite frontend dev server |
+| `pnpm build` | Build `shared`, `backend`, and `frontend` |
+| `pnpm build:shared` | Build shared domain package |
+| `pnpm build:api` | Build backend TypeScript |
+| `pnpm build:web` | Build frontend production bundle |
+| `pnpm typecheck` | Run TypeScript type checks |
+| `pnpm test` | Run unit tests in `packages/shared` |
+| `pnpm infra:up` | Start local Docker services |
+| `pnpm sim` | Run the dev IoT sensor simulator |
 
 ---
 
-## Media Assets
+## Deployment
 
-- `apps/web/public/images/` — Editorial poultry imagery
-- `apps/web/public/media/` — Looping homepage showcase videos (`flockline-device.mp4`, `flockline-farm.mp4`) and their poster images
-
----
-
-## Documentation
-
-More architectural and design details live in `docs/`:
-- `docs/MASTER.md` — System specification & domain formulas
-- `docs/UI-GUIDE.md` — Design system tokens, typography, and motion guidelines
-- `docs/SECURITY.md` — Security controls, RBAC, and anti-replay design
-- `docs/DECISIONS.md` — Key architecture decisions
+- **Frontend:** Static Vite build (`frontend/dist`) with SPA rewrite rules configured in `vercel.json` / `frontend/vercel.json`.
+- **Backend:** Express server (`backend/dist/server.js`) with `/health/live` and `/health/ready` endpoints.
+- **Blueprint:** `render.yaml` is included for deploying backend and frontend services on Render.
