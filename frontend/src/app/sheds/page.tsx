@@ -225,7 +225,7 @@ export default function ShedsPage() {
         <EmptyState
           icon={Thermometer}
           title={lang === 'hi' ? 'कोई शेड नहीं मिला' : 'No sheds yet'}
-          description="Add your first shed to start configuring climate alert limits and pairing IoT gateways."
+          description="Add your first shed to start configuring climate alert limits and pairing Devices."
           action={<PrimaryButton onClick={() => setShowAdd(true)}>{t('createShed')}</PrimaryButton>}
         />
       ) : (
@@ -287,7 +287,7 @@ export default function ShedsPage() {
                     </h2>
                   </div>
                   <Link to="/devices" className="text-xs font-medium text-shell hover:underline">
-                    Manage IoT →
+                    Manage Devices →
                   </Link>
                 </div>
 
@@ -296,7 +296,7 @@ export default function ShedsPage() {
                     <WifiOff className="w-6 h-6 text-muted mb-2" />
                     <div className="text-sm font-medium text-ink">No telemetry readings in the last 24 hours</div>
                     <div className="text-xs text-muted mt-1">
-                      Connect a real IoT device or run the dev sensor simulator to stream readings.
+                      Connect a real Device or run the dev sensor simulator to stream readings.
                     </div>
                   </div>
                 ) : (

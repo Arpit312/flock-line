@@ -176,7 +176,7 @@ export default function LandingPage() {
                     {lang === 'hi' ? 'फार्म नियंत्रण केंद्र / लाइव आर्किटेक्चर' : 'Farm Command Center / Live Architecture'}
                   </div>
                   <div className="font-display text-xl sm:text-2xl font-semibold text-ink mt-0.5">
-                    {lang === 'hi' ? 'क्लाइमेट टाइमलाइन और IoT गेटवे' : 'Climate timeline & IoT gateway'}
+                    {lang === 'hi' ? 'क्लाइमेट टाइमलाइन और डिवाइस गेटवे' : 'Climate timeline & Device gateway'}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -246,8 +246,8 @@ export default function LandingPage() {
                     </p>
                     <p className="mt-1.5 text-xs text-muted leading-relaxed">
                       {lang === 'hi'
-                        ? 'अपने शेड जोड़ें, बैच प्लेस करें, या HTTP / MQTT से असली IoT सेंसर कनेक्ट करें।'
-                        : 'Add your sheds, place a batch, or connect a real IoT sensor via MQTT or HTTP.'}
+                        ? 'अपने शेड जोड़ें, बैच प्लेस करें, या HTTP / MQTT से असली डिवाइस कनेक्ट करें।'
+                        : 'Add your sheds, place a batch, or connect a real Device via MQTT or HTTP.'}
                     </p>
                     <div className="mt-4 space-y-2.5">
                       <div className="h-3 rounded bg-hatched w-full" />
@@ -297,11 +297,11 @@ export default function LandingPage() {
             </div>
             <div className="p-6 flex-1 flex flex-col justify-between">
               <div>
-                <EyebrowChip>IOT READY · MQTT + HTTP</EyebrowChip>
+                <EyebrowChip>DEVICE READY · MQTT + HTTP</EyebrowChip>
                 <h2 className="mt-3 font-display text-2xl font-semibold text-ink tracking-tight">
                   {lang === 'hi'
-                    ? 'अपने IoT गेटवे और सेंसर तुरंत जोड़ें'
-                    : 'Connect field IoT gateways in minutes'}
+                    ? 'अपने डिवाइस और सेंसर तुरंत जोड़ें'
+                    : 'Connect field Devices in minutes'}
                 </h2>
                 <p className="mt-2 text-sm text-muted leading-relaxed">
                   {lang === 'hi'

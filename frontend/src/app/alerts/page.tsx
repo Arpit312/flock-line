@@ -65,7 +65,7 @@ export default function AlertsPage() {
           description={
             lang === 'hi'
               ? 'जब कोई सेंसर तापमान या अमोनिया सीमा पार करेगा, तो अलर्ट यहाँ तुरंत दिखाई देगा।'
-              : 'When connected IoT sensors breach configured shed thresholds, live alerts appear here automatically.'
+              : 'When connected Devices breach configured shed thresholds, live alerts appear here automatically.'
           }
         />
       ) : (

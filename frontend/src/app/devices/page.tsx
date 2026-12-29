@@ -108,10 +108,10 @@ export default function DevicesPage() {
 
   if (!user) {
     return (
-      <AppShell breadcrumb="FlockLine / IoT Devices" title={t('connectDevice')}>
+      <AppShell breadcrumb="FlockLine / Devices" title={t('connectDevice')}>
         <EmptyState
           icon={Cpu}
-          title={lang === 'hi' ? 'IoT डिवाइस जोड़ने के लिए लॉगिन करें' : 'Sign in to connect IoT devices'}
+          title={lang === 'hi' ? 'डिवाइस जोड़ने के लिए लॉगिन करें' : 'Sign in to connect Devices'}
           description="Generate one-time claim codes, configure MQTT topics, and stream live ESP32/gateway telemetry."
           action={<Link to="/login"><PrimaryButton withArrow>{t('signIn')}</PrimaryButton></Link>}
         />
@@ -122,7 +122,7 @@ export default function DevicesPage() {
   return (
     <AppShell
       breadcrumb={`${activeFarm?.name ?? 'Farm'} / ${t('navDevices')}`}
-      title={lang === 'hi' ? 'IoT डिवाइस और गेटवे कनेक्शन केंद्र' : 'IoT device connection center'}
+      title={lang === 'hi' ? 'डिवाइस और गेटवे कनेक्शन केंद्र' : 'Device connection center'}
       controls={
         <PrimaryButton onClick={() => setShowForm((v) => !v)} disabled={sheds.length === 0}>
           <Plus className="w-4 h-4" />
@@ -135,7 +135,7 @@ export default function DevicesPage() {
         <div className="md:col-span-5 rounded-[15px] overflow-hidden relative min-h-[200px]">
           <img
             src="/images/iot-sensor-node.jpg"
-            alt="FlockLine IoT Climate & Ammonia Sensor Gateway"
+            alt="FlockLine Device Climate & Ammonia Sensor Gateway"
             className="w-full h-full object-cover"
           />
         </div>
@@ -266,8 +266,8 @@ export default function DevicesPage() {
       {devices.length === 0 ? (
         <EmptyState
           icon={KeyRound}
-          title={lang === 'hi' ? 'कोई IoT डिवाइस जुड़ा नहीं है' : 'No IoT devices registered'}
-          description="Click 'Connect IoT Device' above to generate a claim code, MQTT topic, and secret key for your shed."
+          title={lang === 'hi' ? 'कोई डिवाइस जुड़ा नहीं है' : 'No Devices registered'}
+          description="Click 'Connect Device' above to generate a claim code, MQTT topic, and secret key for your shed."
           action={
             sheds.length === 0 ? (
               <Link to="/sheds"><PrimaryButton>Add a shed first</PrimaryButton></Link>

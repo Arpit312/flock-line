@@ -96,8 +96,8 @@ export default function DashboardPage() {
           title={lang === 'hi' ? 'डैशबोर्ड देखने के लिए लॉगिन करें' : 'Sign in to view your farm'}
           description={
             lang === 'hi'
-              ? 'यह स्क्रीन केवल असली API डेटा और लाइव IoT सेंसर दिखाती है। कोई डमी डेटा नहीं है।'
-              : 'This dashboard displays only real API records and live IoT telemetry — zero dummy data.'
+              ? 'यह स्क्रीन केवल असली API डेटा और लाइव डिवाइस दिखाती है। कोई डमी डेटा नहीं है।'
+              : 'This dashboard displays only real API records and live Device telemetry — zero dummy data.'
           }
           action={
             <Link to="/login">
@@ -157,7 +157,7 @@ export default function DashboardPage() {
           accent={openAlerts.length > 0}
         />
         <KpiTile
-          label={lang === 'hi' ? 'ऑनलाइन गेटवे' : 'ONLINE IOT'}
+          label={lang === 'hi' ? 'ऑनलाइन डिवाइस' : 'ONLINE DEVICES'}
           value={onlineSheds.length}
           unit={`/ ${sheds.length}`}
           target="MQTT + HTTP"
@@ -184,7 +184,7 @@ export default function DashboardPage() {
           description={
             lang === 'hi'
               ? 'लाइव टाइमलाइन, सेंसर रीडिंग और अलर्ट देखने के लिए अपना पहला फार्म और शेड बनाएँ।'
-              : 'Create your first farm and shed to unlock the live climate timeline, IoT provisioning, and FCR tracking.'
+              : 'Create your first farm and shed to unlock the live climate timeline, Device provisioning, and FCR tracking.'
           }
           action={
             <Link to="/onboarding">
@@ -382,11 +382,11 @@ export default function DashboardPage() {
                 <p className="text-sm font-medium text-ink">
                   {lang === 'hi'
                     ? 'कोई लाइव सेंसर कनेक्ट नहीं है'
-                    : 'No live IoT sensor connected yet'}
+                    : 'No live Device connected yet'}
                 </p>
                 <p className="text-xs text-muted leading-relaxed">
                   {lang === 'hi'
-                    ? 'हैच की गई खाली जगहें ऑफ़लाइन शेड दर्शाती हैं। लाइव रीडिंग के लिए IoT डिवाइस जोड़ें।'
+                    ? 'हैच की गई खाली जगहें ऑफ़लाइन शेड दर्शाती हैं। लाइव रीडिंग के लिए डिवाइस जोड़ें।'
                     : 'Hatched timeline slots indicate missing sensor telemetry. Connect a gateway to see live curves.'}
                 </p>
                 <div className="space-y-2 pt-1">
