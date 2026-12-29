@@ -72,13 +72,6 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   const [socketConnected, setSocketConnected] = useState(false);
 
   const refreshMe = async () => {
-    const token = getAccessToken();
-    if (!token) {
-      setUser(null);
-      setFarms([]);
-      setLoading(false);
-      return;
-    }
     try {
       setAuthError(null);
       const data = await apiFetch<{ user: UserSummary; farms: FarmSummary[] }>('/api/v1/me');
@@ -93,10 +86,12 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
         setActiveFarmId(first);
       }
     } catch (e: any) {
-      setAuthError(e?.message ?? 'Session error');
       if (e?.status === 401) {
         setAccessToken(null);
         setUser(null);
+        setFarms([]);
+      } else {
+        setAuthError(e?.message ?? 'Session error');
       }
     } finally {
       setLoading(false);

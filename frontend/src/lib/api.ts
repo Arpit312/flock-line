@@ -3,18 +3,18 @@
 export const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:4000';
 export const WS_BASE = import.meta.env.VITE_WS_URL ?? API_BASE;
 
-const TOKEN_KEY = 'flockline_access_token';
 const ACTIVE_FARM_KEY = 'flockline_active_farm_id';
 
+// Keep access token in memory only (avoid persisting bearer JWTs in localStorage).
+// Long-lived session persistence relies on the HttpOnly refresh cookie.
+let inMemoryAccessToken: string | null = null;
+
 export function getAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return window.localStorage.getItem(TOKEN_KEY);
+  return inMemoryAccessToken;
 }
 
 export function setAccessToken(token: string | null) {
-  if (typeof window === 'undefined') return;
-  if (token) window.localStorage.setItem(TOKEN_KEY, token);
-  else window.localStorage.removeItem(TOKEN_KEY);
+  inMemoryAccessToken = token;
 }
 
 export function getActiveFarmId(): string | null {

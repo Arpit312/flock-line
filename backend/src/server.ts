@@ -8,7 +8,7 @@ import { rateLimit } from 'express-rate-limit';
 import mongoose from 'mongoose';
 import mqtt from 'mqtt';
 import { Server as SocketServer } from 'socket.io';
-import { ZodError } from 'zod';
+import { z, ZodError } from 'zod';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import {
   ActuatorCommandSchema,
@@ -114,6 +114,98 @@ const otpVerifyLimiter = rateLimit({
   },
 });
 
+const refreshLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: 'RATE_LIMITED',
+      messageEn: 'Too many session refresh attempts.',
+      messageHi: 'बहुत अधिक सेशन रिफ्रेश प्रयास।',
+    },
+  },
+});
+
+const iotClaimLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: 'RATE_LIMITED',
+      messageEn: 'Too many device claim attempts.',
+      messageHi: 'बहुत अधिक डिवाइस क्लेम प्रयास।',
+    },
+  },
+});
+
+const iotTelemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: 'RATE_LIMITED',
+      messageEn: 'Telemetry rate limit exceeded.',
+      messageHi: 'टेलीमेट्री दर सीमा समाप्त।',
+    },
+  },
+});
+
+// Strict Zod schemas for auth & profile routes
+const LoginBodySchema = z
+  .object({
+    identifier: z.string().min(3).max(160).optional(),
+    email: z.string().min(3).max(160).optional(),
+    phone: z.string().min(10).max(20).optional(),
+    password: z.string().min(1).max(128),
+  })
+  .strict();
+
+const RegisterBodySchema = z
+  .object({
+    mode: z.enum(['email', 'phone']).optional(),
+    email: z.string().email().max(160).optional(),
+    phone: z.string().min(10).max(20).optional(),
+    name: z.string().max(80).optional(),
+    password: z.string().min(6).max(128),
+    otp: z.string().regex(/^\d{6}$/),
+    language: z.enum(['hi', 'en']).optional(),
+  })
+  .strict();
+
+const EmailOtpRequestSchema = z
+  .object({
+    email: z.string().email().max(160),
+    language: z.enum(['hi', 'en']).optional(),
+  })
+  .strict();
+
+const PatchMeSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    language: z.enum(['hi', 'en']).optional(),
+  })
+  .strict();
+
+function assertValidObjectId(id: string | undefined, label = 'ID'): string {
+  if (!id || !mongoose.isValidObjectId(id)) {
+    throw new ApiError(400, 'INVALID_ID', `Invalid ${label}`, `अमान्य ${label}`);
+  }
+  return id;
+}
+
+/** Neutralize spreadsheet formula injection (CWE-1236) before CSV quoting */
+function safeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return JSON.stringify(neutralized);
+}
+
 function wrapRouteHandler(handler: (req: Request, reply: Response) => Promise<unknown> | unknown) {
   return async (req: Request, reply: Response, next: NextFunction) => {
     (req as Request & { id: string }).id = String(req.headers['x-request-id'] ?? randomToken(8));
@@ -128,7 +220,13 @@ function wrapRouteHandler(handler: (req: Request, reply: Response) => Promise<un
   };
 }
 
-const rawExpressMiddlewares = new Set<unknown>([otpRequestLimiter, otpVerifyLimiter]);
+const rawExpressMiddlewares = new Set<unknown>([
+  otpRequestLimiter,
+  otpVerifyLimiter,
+  refreshLimiter,
+  iotClaimLimiter,
+  iotTelemetryLimiter,
+]);
 
 (['get', 'post', 'put', 'patch', 'delete'] as const).forEach((method) => {
   const original = app[method].bind(app);
@@ -319,9 +417,31 @@ let initialized = false;
 export async function initializeApp() {
   if (initialized) return app;
   initialized = true;
-  app.use(helmet({ contentSecurityPolicy: false }));
+  const allowedOrigins = (env.ALLOWED_ORIGIN ?? env.WEB_ORIGIN)
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter((s) => s && s !== '*');
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+          imgSrc: ["'self'", 'data:', 'blob:'],
+          connectSrc: ["'self'", ...allowedOrigins],
+          frameAncestors: ["'none'"],
+        },
+      },
+      frameguard: { action: 'deny' },
+      hsts: { maxAge: 31536000, includeSubDomains: true },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    }),
+  );
   app.use(cors({
-    origin: env.WEB_ORIGIN.split(',').map((s) => s.trim().replace(/\/+$/, '')),
+    origin: allowedOrigins,
     credentials: true,
   }));
   app.use(cookieParser());
@@ -459,9 +579,9 @@ export async function initializeApp() {
   // ── AUTH ROUTES ────────────────────────────────────────────────────────────
   // Fixed Password Login (Email OR Mobile Number + Password — no OTP needed!)
   app.post('/api/v1/auth/login', otpVerifyLimiter, async (req: Request, reply: Response) => {
-    const body = (req.body ?? {}) as { identifier?: string; email?: string; phone?: string; password?: string };
+    const body = LoginBodySchema.parse(req.body ?? {});
     const rawIdentifier = String(body.identifier ?? body.email ?? body.phone ?? '').trim();
-    const password = typeof body.password === 'string' ? body.password : '';
+    const password = body.password;
 
     if (!rawIdentifier || !password) {
       throw new ApiError(
@@ -510,20 +630,12 @@ export async function initializeApp() {
 
   // Register New User (Email OR Mobile Number + Password + OTP verification)
   app.post('/api/v1/auth/register', otpVerifyLimiter, async (req: Request, reply: Response) => {
-    const body = (req.body ?? {}) as {
-      mode?: 'email' | 'phone';
-      email?: string;
-      phone?: string;
-      name?: string;
-      password?: string;
-      otp?: string;
-      language?: 'hi' | 'en';
-    };
+    const body = RegisterBodySchema.parse(req.body ?? {});
 
     const mode = body.mode === 'phone' ? 'phone' : 'email';
-    const password = typeof body.password === 'string' ? body.password : '';
-    const otp = typeof body.otp === 'string' ? body.otp.trim() : '';
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const password = body.password;
+    const otp = body.otp.trim();
+    const name = (body.name ?? '').trim();
 
     if (password.length < 6) {
       throw new ApiError(
@@ -715,11 +827,8 @@ export async function initializeApp() {
 
   // ── EMAIL OTP ROUTES (100% Free real inbox OTP via SMTP) ───────────────────
   app.post('/api/v1/auth/email/otp/request', otpRequestLimiter, async (req: Request) => {
-    const body = (req.body ?? {}) as { email?: string; language?: 'hi' | 'en' };
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new ApiError(400, 'INVALID_EMAIL', 'Please enter a valid email address', 'कृपया वैध ईमेल पता दर्ज करें');
-    }
+    const body = EmailOtpRequestSchema.parse(req.body ?? {});
+    const email = body.email.trim().toLowerCase();
     const identifier = `email:${email}`;
     const emailHash = phoneBlindIndex(identifier);
     const otp = generateOtp();
@@ -939,7 +1048,7 @@ export async function initializeApp() {
     };
   });
 
-  app.post('/api/v1/auth/refresh', async (req, reply) => {
+  app.post('/api/v1/auth/refresh', refreshLimiter, async (req: Request, reply: Response) => {
     const token = req.cookies?.fl_refresh;
     if (!token) throw new ApiError(401, 'NO_REFRESH', 'Refresh cookie missing', 'रिफ्रेश टोकन नहीं मिला');
 
@@ -1019,14 +1128,10 @@ export async function initializeApp() {
 
   app.patch('/api/v1/me', async (req) => {
     const ctx = await requireAuth(req);
-    const body = req.body as { name?: string; language?: 'hi' | 'en' };
+    const body = PatchMeSchema.parse(req.body ?? {});
     const update: Record<string, string> = {};
-    if (typeof body.name === 'string' && body.name.trim().length > 0 && body.name.trim().length <= 80) {
-      update.name = body.name.trim();
-    }
-    if (body.language === 'hi' || body.language === 'en') {
-      update.language = body.language;
-    }
+    if (body.name) update.name = body.name;
+    if (body.language) update.language = body.language;
     const user = await UserModel.findByIdAndUpdate(ctx.userId, update, { new: true }).lean<any>();
     return { user: { id: String(user!._id), name: user!.name, phoneMasked: user!.phoneMasked, language: user!.language } };
   });
@@ -1253,8 +1358,14 @@ export async function initializeApp() {
   app.post('/api/v1/farms/:farmId/batches/:batchId/sale-lots', async (req, reply) => {
     const ctx = await requireAuth(req);
     const { farmId, batchId } = req.params as { farmId: string; batchId: string };
+    assertValidObjectId(farmId, 'farmId');
+    assertValidObjectId(batchId, 'batchId');
     await requireFarmRole(ctx.userId, farmId, MANAGE_ROLES);
     const body = CreateSaleLotSchema.parse(req.body);
+    const batchExists = await BatchModel.exists({ _id: batchId, farmId });
+    if (!batchExists) {
+      throw new ApiError(404, 'BATCH_NOT_FOUND', 'Batch not found in this farm', 'इस फार्म में यह बैच नहीं मिला');
+    }
     const saleLot = await SaleLotModel.create({ ...body, farmId, batchId, createdByUserId: ctx.userId });
     await appendAuditLog({
       farmId,
@@ -1292,10 +1403,13 @@ export async function initializeApp() {
   app.get('/api/v1/farms/:farmId/logs', async (req) => {
     const ctx = await requireAuth(req);
     const { farmId } = req.params as { farmId: string };
+    assertValidObjectId(farmId, 'farmId');
     const { batchId } = req.query as { batchId?: string };
     await requireFarmRole(ctx.userId, farmId, READ_ROLES);
     const filter: Record<string, unknown> = { farmId };
-    if (batchId) filter.batchId = batchId;
+    if (typeof batchId === 'string' && batchId.length > 0) {
+      filter.batchId = assertValidObjectId(batchId, 'batchId');
+    }
     const logs = await LogEntryModel.find(filter).sort({ localDate: -1, createdAt: -1 }).limit(150).lean<any[]>();
     return { logs: logs.map((l) => ({ ...l, id: String(l._id) })) };
   });
@@ -1303,9 +1417,10 @@ export async function initializeApp() {
   app.post('/api/v1/farms/:farmId/logs', async (req, reply) => {
     const ctx = await requireAuth(req);
     const { farmId } = req.params as { farmId: string };
+    assertValidObjectId(farmId, 'farmId');
     await requireFarmRole(ctx.userId, farmId, WRITE_LOG_ROLES);
     const body = CreateLogEntrySchema.parse(req.body);
-    const existing = await LogEntryModel.findOne({ entryId: body.entryId }).lean<any>();
+    const existing = await LogEntryModel.findOne({ farmId, entryId: body.entryId }).lean<any>();
     if (existing) {
       return reply.status(200).send({ duplicate: true, log: { ...existing, id: String(existing._id) } });
     }
@@ -1476,7 +1591,7 @@ export async function initializeApp() {
   });
 
   // Device self-claim using one-time claim code
-  app.post('/api/v1/iot/claim', async (req) => {
+  app.post('/api/v1/iot/claim', iotClaimLimiter, async (req: Request) => {
     const body = DeviceClaimSchema.parse(req.body);
     const claim = await ClaimCodeModel.findOne({
       codeHash: sha256(body.claimCode),
@@ -1511,7 +1626,7 @@ export async function initializeApp() {
   });
 
   // HTTP IoT telemetry ingestion endpoint (authenticated via x-device-secret header)
-  app.post('/api/v1/iot/telemetry', async (req, reply) => {
+  app.post('/api/v1/iot/telemetry', iotTelemetryLimiter, async (req: Request, reply: Response) => {
     const body = TelemetryPayloadSchema.parse(req.body);
     const deviceSecret = req.headers['x-device-secret'];
     if (typeof deviceSecret !== 'string' || !deviceSecret) {
@@ -1730,13 +1845,13 @@ export async function initializeApp() {
     const rows = logs
       .map((l) =>
         [
-          l.localDate,
-          l.type,
-          l.valueInt,
-          l.unit,
-          JSON.stringify(l.causeTag ?? ''),
-          JSON.stringify(l.feedType ?? ''),
-          JSON.stringify(l.note ?? ''),
+          safeCsvCell(l.localDate),
+          safeCsvCell(l.type),
+          safeCsvCell(l.valueInt),
+          safeCsvCell(l.unit),
+          safeCsvCell(l.causeTag ?? ''),
+          safeCsvCell(l.feedType ?? ''),
+          safeCsvCell(l.note ?? ''),
         ].join(','),
       )
       .join('\n');
