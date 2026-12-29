@@ -176,7 +176,7 @@ export default function LandingPage() {
                     {lang === 'hi' ? 'फार्म नियंत्रण केंद्र / लाइव आर्किटेक्चर' : 'Farm Command Center / Live Architecture'}
                   </div>
                   <div className="font-display text-xl sm:text-2xl font-semibold text-ink mt-0.5">
-                    {lang === 'hi' ? 'क्लाइमेट टाइमलाइन और डिवाइस गेटवे' : 'Climate timeline & Device gateway'}
+                    {lang === 'hi' ? 'क्लाइमेट टाइमलाइन और डिवाइस' : 'Climate timeline & Devices'}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">

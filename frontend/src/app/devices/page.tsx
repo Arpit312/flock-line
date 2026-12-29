@@ -112,7 +112,7 @@ export default function DevicesPage() {
         <EmptyState
           icon={Cpu}
           title={lang === 'hi' ? 'डिवाइस जोड़ने के लिए लॉगिन करें' : 'Sign in to connect Devices'}
-          description="Generate one-time claim codes, configure MQTT topics, and stream live ESP32/gateway telemetry."
+          description="Generate one-time claim codes, configure MQTT topics, and stream live Device telemetry."
           action={<Link to="/login"><PrimaryButton withArrow>{t('signIn')}</PrimaryButton></Link>}
         />
       </AppShell>
@@ -122,7 +122,7 @@ export default function DevicesPage() {
   return (
     <AppShell
       breadcrumb={`${activeFarm?.name ?? 'Farm'} / ${t('navDevices')}`}
-      title={lang === 'hi' ? 'डिवाइस और गेटवे कनेक्शन केंद्र' : 'Device connection center'}
+      title={lang === 'hi' ? 'डिवाइस कनेक्शन केंद्र' : 'Device connection center'}
       controls={
         <PrimaryButton onClick={() => setShowForm((v) => !v)} disabled={sheds.length === 0}>
           <Plus className="w-4 h-4" />
@@ -135,7 +135,7 @@ export default function DevicesPage() {
         <div className="md:col-span-5 rounded-[15px] overflow-hidden relative min-h-[200px]">
           <img
             src="/images/iot-sensor-node.jpg"
-            alt="FlockLine Device Climate & Ammonia Sensor Gateway"
+            alt="FlockLine Device"
             className="w-full h-full object-cover"
           />
         </div>
@@ -143,8 +143,8 @@ export default function DevicesPage() {
           <EyebrowChip className="w-fit mb-3">MQTT + HTTP · ANTI-REPLAY READY</EyebrowChip>
           <h2 className="font-display text-2xl font-semibold tracking-tight">
             {lang === 'hi'
-              ? 'ESP32, Raspberry Pi या इंडस्ट्रियल गेटवे जोड़ें'
-              : 'Pair ESP32, gateways, or industrial sensors'}
+              ? 'अपने सभी डिवाइस जोड़ें और मैनेज करें'
+              : 'Pair and manage your Devices'}
           </h2>
           <p className="mt-2 text-sm text-on-shell-muted leading-relaxed max-w-xl">
             {lang === 'hi'
@@ -191,7 +191,7 @@ export default function DevicesPage() {
               required
               value={form.deviceName}
               onChange={(e) => setForm({ ...form, deviceName: e.target.value })}
-              placeholder="e.g. Shed-1 Gateway"
+              placeholder="e.g. Shed-1 Device"
               className="w-full px-3 py-2 rounded-[9px] border border-line bg-surface text-sm"
             />
           </div>
@@ -202,8 +202,8 @@ export default function DevicesPage() {
               onChange={(e) => setForm({ ...form, deviceType: e.target.value as any })}
               className="w-full px-3 py-2 rounded-[9px] border border-line bg-surface text-sm"
             >
-              <option value="climate_gateway">Climate Gateway (MQTT/HTTP)</option>
-              <option value="climate_node">Climate Sensor Node</option>
+              <option value="climate_gateway">Device (MQTT/HTTP)</option>
+              <option value="climate_node">Device Node</option>
               <option value="silo_scale">Silo Load Cell Scale</option>
               <option value="water_meter">Water Flow Meter</option>
               <option value="feeder_controller">Feeder Controller</option>
@@ -252,9 +252,9 @@ export default function DevicesPage() {
 
           {/* Ready-to-run HTTP & Simulator commands */}
           <div className="rounded-[12px] bg-[#241026] text-[#FFF2FC] p-4 font-mono text-[11px] overflow-x-auto space-y-2">
-            <div className="text-peach">// Quick test using dev sensor simulator:</div>
+            <div className="text-peach">// Quick test using dev Device simulator:</div>
             <div>{`DEVICE_ID=${provisioned.deviceId} DEVICE_SECRET=${provisioned.deviceSecret} MODE=normal pnpm sim`}</div>
-            <div className="text-peach pt-2">// Or send a single HTTP reading from ESP32 / curl:</div>
+            <div className="text-peach pt-2">// Or send a single HTTP reading from your Device / curl:</div>
             <div>
               {`curl -X POST ${API_BASE}/api/v1/iot/telemetry -H "Content-Type: application/json" -H "x-device-secret: ${provisioned.deviceSecret}" -d '{"schemaVersion":1,"deviceId":"${provisioned.deviceId}","seq":1,"ts":"${new Date().toISOString()}","tempC":27.4,"humidityPct":59,"ammoniaPpm":11}'`}
             </div>

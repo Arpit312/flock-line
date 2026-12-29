@@ -296,7 +296,7 @@ export default function ShedsPage() {
                     <WifiOff className="w-6 h-6 text-muted mb-2" />
                     <div className="text-sm font-medium text-ink">No telemetry readings in the last 24 hours</div>
                     <div className="text-xs text-muted mt-1">
-                      Connect a real Device or run the dev sensor simulator to stream readings.
+                      Connect a real Device or run the dev simulator to stream readings.
                     </div>
                   </div>
                 ) : (

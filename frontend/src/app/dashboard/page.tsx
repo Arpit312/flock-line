@@ -387,7 +387,7 @@ export default function DashboardPage() {
                 <p className="text-xs text-muted leading-relaxed">
                   {lang === 'hi'
                     ? 'हैच की गई खाली जगहें ऑफ़लाइन शेड दर्शाती हैं। लाइव रीडिंग के लिए डिवाइस जोड़ें।'
-                    : 'Hatched timeline slots indicate missing sensor telemetry. Connect a gateway to see live curves.'}
+                    : 'Hatched timeline slots indicate missing Device telemetry. Connect a Device to see live curves.'}
                 </p>
                 <div className="space-y-2 pt-1">
                   <div className="h-3 rounded bg-hatched w-full" />
