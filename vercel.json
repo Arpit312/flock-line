@@ -6,7 +6,7 @@
   "outputDirectory": "frontend/dist",
   "rewrites": [
     {
-      "source": "/((?!api/|health/).*)",
+      "source": "/((?!api/|health/|assets/|images/|media/).*)",
       "destination": "/index.html"
     }
   ],

@@ -6,7 +6,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/|health/|assets/|images/|media/).*)",
       "destination": "/index.html"
     }
   ],
