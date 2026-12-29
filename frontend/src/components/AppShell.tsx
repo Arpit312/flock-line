@@ -140,7 +140,7 @@ export function AppShell({
             )}
           </div>
 
-          {/* Navigation with shared-layout sliding pill */}
+          {/* Navigation */}
           <nav className="space-y-0.5" aria-label="Main navigation">
             {NAV_ITEMS.map(({ href, key, icon: Icon }) => {
               const active = pathname === href || pathname.startsWith(`${href}/`);
@@ -148,17 +148,12 @@ export function AppShell({
                 <Link
                   key={href}
                   to={href}
-                  className={`relative flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-[13.5px] font-medium transition-all duration-150 active:scale-[0.98] ${
-                    active ? 'text-on-shell' : 'text-on-shell-muted hover:text-on-shell hover:bg-white/5'
+                  className={`relative flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-[13.5px] font-medium transition-colors duration-150 ${
+                    active
+                      ? 'bg-shell-selected text-on-shell shadow-xs'
+                      : 'text-on-shell-muted hover:text-on-shell hover:bg-white/5'
                   }`}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="nav-pill"
-                      transition={{ type: 'spring', stiffness: 520, damping: 38, mass: 0.7 }}
-                      className="absolute inset-0 rounded-[10px] bg-shell-selected"
-                    />
-                  )}
                   <Icon className="relative z-10 w-4 h-4 shrink-0" strokeWidth={1.7} />
                   <span className="relative z-10 truncate">{t(key)}</span>
                 </Link>
@@ -318,10 +313,9 @@ export function AppShell({
         <div className="flex-1 w-full px-5 sm:px-8 py-6 overflow-x-hidden pb-24 lg:pb-8">
           <motion.div
             key={pathname}
-            className="will-change-transform"
-            initial={{ opacity: 0, y: 5 }}
+            initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: FL_EASE }}
+            transition={{ duration: 0.18, ease: FL_EASE }}
           >
             {children}
           </motion.div>

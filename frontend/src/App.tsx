@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect } from 'react';
+import React, { Component, Suspense, useEffect } from 'react';
 import { Route, Routes } from 'react-router-dom';
 
 const loadLanding = () => import('@/app/page');
@@ -38,8 +38,42 @@ function RouteFallback() {
   );
 }
 
+class RouteErrorBoundary extends Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message ?? 'Unexpected error' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen w-full bg-page flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-[18px] bg-surface border border-line p-6 text-center space-y-3">
+            <h2 className="font-display text-xl font-semibold text-ink">Page failed to load</h2>
+            <p className="text-sm text-muted">A newer version of FlockLine may have been deployed. Refresh to continue.</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2.5 rounded-[10px] bg-primary text-on-shell text-sm font-medium cursor-pointer"
+            >
+              Reload page
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
-  // Warm up core route chunks during browser idle time so sidebar clicks open instantly
   useEffect(() => {
     const warm = () => {
       void Promise.allSettled([
@@ -59,30 +93,32 @@ export default function App() {
       cancelIdleCallback?: (id: number) => void;
     };
     if (w.requestIdleCallback) {
-      const id = w.requestIdleCallback(warm, { timeout: 2500 });
+      const id = w.requestIdleCallback(warm, { timeout: 1500 });
       return () => w.cancelIdleCallback?.(id);
     }
-    const timer = window.setTimeout(warm, 1200);
+    const timer = window.setTimeout(warm, 800);
     return () => window.clearTimeout(timer);
   }, []);
 
   return (
-    <Suspense fallback={<RouteFallback />}>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/onboarding" element={<OnboardingPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/sheds" element={<ShedsPage />} />
-        <Route path="/batches" element={<BatchesPage />} />
-        <Route path="/devices" element={<DevicesPage />} />
-        <Route path="/alerts" element={<AlertsPage />} />
-        <Route path="/logs" element={<LogsPage />} />
-        <Route path="/profiles" element={<ProfilesPage />} />
-        <Route path="/reports" element={<ReportsPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<LandingPage />} />
-      </Routes>
-    </Suspense>
+    <RouteErrorBoundary>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/onboarding" element={<OnboardingPage />} />
+          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/sheds" element={<ShedsPage />} />
+          <Route path="/batches" element={<BatchesPage />} />
+          <Route path="/devices" element={<DevicesPage />} />
+          <Route path="/alerts" element={<AlertsPage />} />
+          <Route path="/logs" element={<LogsPage />} />
+          <Route path="/profiles" element={<ProfilesPage />} />
+          <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<LandingPage />} />
+        </Routes>
+      </Suspense>
+    </RouteErrorBoundary>
   );
 }
