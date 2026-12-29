@@ -6,12 +6,12 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "pnpm --filter @poultry/api dev",
-    "dev:api": "pnpm --filter @poultry/api dev",
-    "dev:web": "pnpm --filter @poultry/web dev",
+    "dev": "pnpm --filter @poultry/backend dev",
+    "dev:api": "pnpm --filter @poultry/backend dev",
+    "dev:web": "pnpm --filter @poultry/frontend dev",
     "build:shared": "pnpm --filter @poultry/shared build",
-    "build:api": "pnpm --filter @poultry/api build",
-    "build:web": "pnpm --filter @poultry/web build",
+    "build:api": "pnpm --filter @poultry/backend build",
+    "build:web": "pnpm --filter @poultry/frontend build",
     "build": "pnpm build:shared && pnpm build:api && pnpm build:web",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter @poultry/shared test",

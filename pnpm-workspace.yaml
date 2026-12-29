@@ -1,6 +1,7 @@
 packages:
   - "packages/*"
-  - "apps/*"
+  - "frontend"
+  - "backend"
   - "tools/*"
 allowBuilds:
   esbuild: true

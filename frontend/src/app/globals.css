@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+/* ── FlockLine Design System Tokens (UI-GUIDE.md §2) ────────────────────────── */
+:root {
+  --font-inter: 'Inter', system-ui, sans-serif;
+  --font-instrument-sans: 'Instrument Sans', system-ui, sans-serif;
+  --font-jetbrains-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-noto-devanagari: 'Noto Sans Devanagari', sans-serif;
+
+  --bg-page: #f5f3f1;
+  --bg-nav: #f7f5f4;
+  --surface: #ffffff;
+  --shell: #3c2046;
+  --shell-selected: #543859;
+  --primary: #3b2046;
+  --ink: #241026;
+  --text: #484349;
+  --text-muted: #6e6872;
+  --on-shell: #fff2fc;
+  --on-shell-muted: #d9c9de;
+  --accent-peach: #ffdbba;
+  --accent-peach-soft: #ffdebf;
+  --accent-orange: #fbac73;
+  --tint-lilac: #f1e9ef;
+  --hatch-base: #f3f1ed;
+  --neutral-bar: #cfc8cc;
+  --border: #eaeaea;
+  --gridline: #eae6e3;
+
+  /* Proposed Semantic Status Tokens (UI-GUIDE.md §2.2, D23) */
+  --status-ok: #2f7a5a;
+  --status-ok-bg: #e4f2ea;
+  --status-warn: #b45309;
+  --status-warn-bg: #fef0d6;
+  --status-crit: #b42318;
+  --status-crit-bg: #fde7e4;
+  --status-stale: #6e6872;
+  --status-info: #5b3a6b;
+
+  /* Frame Shadow — crisp & GPU-friendly */
+  --shadow-frame: 0 20px 50px -20px rgba(60, 32, 70, 0.18), 0 6px 18px -8px rgba(60, 32, 70, 0.08);
+}
+
+@theme inline {
+  --color-page: var(--bg-page);
+  --color-nav: var(--bg-nav);
+  --color-surface: var(--surface);
+  --color-shell: var(--shell);
+  --color-shell-selected: var(--shell-selected);
+  --color-primary: var(--primary);
+  --color-ink: var(--ink);
+  --color-body: var(--text);
+  --color-muted: var(--text-muted);
+  --color-on-shell: var(--on-shell);
+  --color-peach: var(--accent-peach);
+  --color-orange: var(--accent-orange);
+  --color-lilac: var(--tint-lilac);
+  --color-hatch: var(--hatch-base);
+  --color-neutral-bar: var(--neutral-bar);
+  --color-line: var(--border);
+
+  --color-ok: var(--status-ok);
+  --color-ok-bg: var(--status-ok-bg);
+  --color-warn: var(--status-warn);
+  --color-warn-bg: var(--status-warn-bg);
+  --color-crit: var(--status-crit);
+  --color-crit-bg: var(--status-crit-bg);
+
+  --font-sans: var(--font-inter), var(--font-noto-devanagari), system-ui, sans-serif;
+  --font-display: var(--font-instrument-sans), var(--font-noto-devanagari), system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--bg-page);
+  color: var(--text);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  overflow-x: hidden;
+}
+
+/* Tabular numerals for readings & KPIs */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hatched no-data / offline background (UI-GUIDE.md §2.3) */
+.bg-hatched {
+  background-color: var(--hatch-base);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--hatch-base) 0px,
+    var(--hatch-base) 6px,
+    #e7e3de 6px,
+    #e7e3de 7.5px
+  );
+}
+
+/* Shimmer skeleton (UI-GUIDE.md §5.2 #7) */
+@keyframes fl-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f3f1ed 25%, #ebe7e2 50%, #f3f1ed 75%);
+  background-size: 200% 100%;
+  animation: fl-shimmer 1.4s linear infinite;
+}
+
+/* Subtle pulsing live indicator */
+@keyframes fl-live-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.45);
+    opacity: 0.45;
+  }
+}
+
+.live-pulse {
+  animation: fl-live-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Product frame signature shadow */
+.product-frame-shadow {
+  box-shadow: var(--shadow-frame);
+}
+
+/* Reduced motion guardrails (UI-GUIDE.md §5.3) */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer,
+  .live-pulse {
+    animation: none !important;
+  }
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.08s !important;
+  }
+}
+
+/* Accessible focus ring */
+:focus-visible {
+  outline: 2px solid var(--shell);
+  outline-offset: 2px;
+}
+
+/* High contrast sunlight mode helper */
+body.sunlight-mode {
+  --bg-page: #ffffff;
+  --text: #1a0b1d;
+  --text-muted: #423b45;
+  --border: #b8b2ba;
+}
+
+/* Devanagari comfortable line-height */
+html[lang="hi"] body {
+  line-height: 1.6;
+}

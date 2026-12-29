@@ -1,7 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": "nextjs",
+  "framework": "vite",
   "installCommand": "pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm --filter @poultry/shared build && pnpm --filter @poultry/web build",
-  "outputDirectory": ".next"
+  "buildCommand": "pnpm --filter @poultry/shared build && pnpm --filter @poultry/frontend build",
+  "outputDirectory": "frontend/dist",
+  "rewrites": [
+    {
+      "source": "/((?!api/|health/).*)",
+      "destination": "/index.html"
+    }
+  ]
 }

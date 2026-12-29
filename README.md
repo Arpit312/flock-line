@@ -1,6 +1,6 @@
 # FlockLine — Smart Poultry Climate & FCR Platform
 
-FlockLine is a full-stack smart poultry farm management, climate monitoring, and IoT telemetry platform designed for commercial broiler and layer operations. Built as a TypeScript monorepo with real API/database workflows, bilingual **English + हिंदी** support, and live sensor streaming.
+FlockLine is a full-stack MERN smart poultry farm management, climate monitoring, and IoT telemetry platform designed for commercial broiler and layer operations. Built as a TypeScript monorepo with React/Vite, Express, MongoDB/Mongoose, bilingual **English + हिंदी** support, and live sensor streaming.
 
 ## Production
 
@@ -25,9 +25,8 @@ FlockLine is a full-stack smart poultry farm management, climate monitoring, and
 ## Monorepo Structure
 
 ```text
-apps/
-  api/                 Node.js + TypeScript + Fastify + MongoDB (Mongoose) + Socket.io + MQTT
-  web/                 Next.js 15 (App Router) + React 19 + Tailwind CSS v4 + TanStack Query + Motion + Recharts
+frontend/              React 19 + Vite + React Router + Tailwind CSS v4 + TanStack Query + Motion + Recharts
+backend/               Node.js + TypeScript + Express + MongoDB (Mongoose) + Socket.io + MQTT
 packages/
   shared/              Domain logic, Zod schemas, FCR/EPEF formulas, anti-replay, LTTB downsampling + unit tests
 tools/
