@@ -69,7 +69,13 @@ export async function apiFetch<T = any>(
     );
   }
 
-  if (res.status === 401 && path !== '/api/v1/auth/refresh' && path !== '/api/v1/auth/otp/verify') {
+  if (
+    res.status === 401 &&
+    path !== '/api/v1/auth/refresh' &&
+    path !== '/api/v1/auth/otp/verify' &&
+    path !== '/api/v1/auth/login' &&
+    path !== '/api/v1/auth/register'
+  ) {
     // Attempt silent refresh once
     try {
       const r = await fetch(`${API_BASE}/api/v1/auth/refresh`, {

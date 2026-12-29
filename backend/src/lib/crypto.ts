@@ -57,3 +57,21 @@ export function generateClaimCode(): string {
   const raw = crypto.randomBytes(4).toString('hex').toUpperCase();
   return `FL-${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
 }
+
+/** Password hashing using Node built-in scrypt (zero extra dependencies) */
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, stored: string | null | undefined): boolean {
+  if (!stored || !stored.startsWith('scrypt:')) return false;
+  const parts = stored.split(':');
+  if (parts.length !== 3) return false;
+  const [, salt, keyHex] = parts as [string, string, string];
+  const derived = crypto.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
