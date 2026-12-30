@@ -32,7 +32,7 @@ export default function LandingPage() {
   const previewY = prefersReducedMotion ? 0 : scrollY;
 
   return (
-    <div className="min-h-screen bg-page text-body">
+    <div className="min-h-screen w-full overflow-x-clip bg-page text-body">
       {/* ── Top Nav (Full width, crisp solid bar — fits 360px cleanly) ── */}
       <header className="sticky top-0 z-30 bg-nav border-b border-line/80">
         <div className="w-full px-4 sm:px-10 lg:px-14 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
@@ -93,7 +93,7 @@ export default function LandingPage() {
         </FadeRise>
 
         <div className="mt-5 grid lg:grid-cols-12 gap-8 lg:gap-12 items-end">
-          <div className="lg:col-span-7">
+          <div className="lg:col-span-7 min-w-0">
             <h1 className="font-display font-semibold text-ink tracking-[-0.035em] leading-[1.02] text-[clamp(2.5rem,5.4vw,4.5rem)]">
               <RevealLine delay={0.08}>{t('heroTitleLine1')}</RevealLine>
               <RevealLine delay={0.18}>{t('heroTitleLine2')}</RevealLine>
@@ -101,7 +101,7 @@ export default function LandingPage() {
             <CalmLine />
           </div>
 
-          <FadeRise delay={0.28} className="lg:col-span-5 lg:pb-2">
+          <FadeRise delay={0.28} className="lg:col-span-5 lg:pb-2 min-w-0">
             <p className="text-base sm:text-[17px] leading-relaxed text-muted max-w-md">
               {t('heroSubtitle')}
             </p>
@@ -132,9 +132,9 @@ export default function LandingPage() {
           style={{ scale: previewScale, y: previewY }}
           className="rounded-[20px] sm:rounded-[24px] lg:rounded-[28px] bg-shell p-2 sm:p-3 product-frame-shadow overflow-hidden will-change-transform origin-top"
         >
-          <div className="grid lg:grid-cols-12 min-h-[420px] lg:min-h-[480px] gap-2">
+          <div className="flex flex-col lg:grid lg:grid-cols-12 min-h-[420px] lg:min-h-[480px] gap-2 min-w-0">
             {/* Mobile Compact Aubergine Nav Bar (preserves exact desktop signature frame) */}
-            <div className="lg:hidden flex flex-col gap-2 px-2 pt-1.5 pb-1 text-on-shell">
+            <div className="lg:hidden flex flex-col gap-2 px-2 pt-1.5 pb-1 text-on-shell min-w-0 w-full">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <FlockLineMark light size={18} />
@@ -204,7 +204,7 @@ export default function LandingPage() {
             </div>
 
             {/* White Inset Main Panel */}
-            <div className="lg:col-span-10 bg-surface rounded-[18px] lg:rounded-[22px] p-4 sm:p-6 flex flex-col justify-between gap-6">
+            <div className="lg:col-span-10 min-w-0 w-full bg-surface rounded-[16px] lg:rounded-[22px] p-3.5 sm:p-6 flex flex-col justify-between gap-4 sm:gap-6 overflow-hidden">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-line pb-4">
                 <div>
                   <div className="text-xs text-muted">
@@ -214,20 +214,20 @@ export default function LandingPage() {
                     {lang === 'hi' ? 'क्लाइमेट टाइमलाइन और डिवाइस' : 'Climate timeline & Devices'}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-line bg-page text-xs font-mono text-ink">
-                    <span className="w-2 h-2 rounded-full bg-ok" />
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[8px] border border-line bg-page text-[11px] sm:text-xs font-mono text-ink whitespace-nowrap">
+                    <span className="w-2 h-2 rounded-full bg-ok shrink-0" />
                     <span>IST · Asia/Kolkata</span>
                   </span>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-peach/70 text-[#5B3212] text-xs font-mono">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-[8px] bg-peach/70 text-[#5B3212] text-[11px] sm:text-xs font-mono whitespace-nowrap">
                     MQTT + HTTP
                   </span>
                 </div>
               </div>
 
               {/* Real bespoke poultry house editorial showcase */}
-              <div className="grid md:grid-cols-12 gap-5 items-stretch">
-                <div className="md:col-span-8 relative rounded-[16px] overflow-hidden border border-line min-h-[280px] group">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-5 items-stretch min-w-0">
+                <div className="md:col-span-8 min-w-0 relative rounded-[14px] sm:rounded-[16px] overflow-hidden border border-line min-h-[240px] sm:min-h-[280px] group">
                   <img
                     src="/images/hero-poultry-shed.jpg"
                     alt="Modern climate-controlled broiler poultry shed interior at golden hour"
@@ -271,7 +271,7 @@ export default function LandingPage() {
                 </div>
 
                 {/* Right Advisory / Architecture Card (like ref Earliest Match panel) */}
-                <div className="md:col-span-4 rounded-[16px] border border-line p-4 flex flex-col justify-between bg-surface">
+                <div className="md:col-span-4 min-w-0 rounded-[14px] sm:rounded-[16px] border border-line p-4 flex flex-col justify-between bg-surface">
                   <div>
                     <EyebrowChip>{t('advisoryTitle')}</EyebrowChip>
                     <p className="mt-3 text-sm text-ink font-medium leading-snug">

@@ -168,12 +168,12 @@ export default function DashboardPage() {
       {/* Main Signature Split: TimelineGrid + Right Advisory Panel (UI-GUIDE.md §1) */}
       {shedsQuery.isLoading ? (
         <div className="grid xl:grid-cols-12 gap-5">
-          <div className="xl:col-span-9 space-y-3">
+          <div className="xl:col-span-9 min-w-0 space-y-3">
             <SkeletonBlock className="h-12" />
             <SkeletonBlock className="h-20" />
             <SkeletonBlock className="h-20" />
           </div>
-          <div className="xl:col-span-3">
+          <div className="xl:col-span-3 min-w-0">
             <SkeletonBlock className="h-64" />
           </div>
         </div>
@@ -195,7 +195,7 @@ export default function DashboardPage() {
       ) : (
         <div className="grid xl:grid-cols-12 gap-5 items-start">
           {/* Timeline Grid */}
-          <div className="xl:col-span-9 rounded-[16px] border border-line bg-surface overflow-hidden">
+          <div className="xl:col-span-9 min-w-0 rounded-[16px] border border-line bg-surface overflow-hidden">
             <div className="overflow-x-auto">
               <div className="min-w-[720px]">
                 {/* Header row */}
@@ -356,7 +356,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Right Advisory / Insight Panel (maps to ref "EARLIEST MATCH") */}
-          <aside className="xl:col-span-3 rounded-[16px] border border-line bg-surface p-5 space-y-4">
+          <aside className="xl:col-span-3 min-w-0 rounded-[16px] border border-line bg-surface p-5 space-y-4">
             <EyebrowChip>{t('advisoryTitle')}</EyebrowChip>
 
             {openAlerts.length > 0 ? (

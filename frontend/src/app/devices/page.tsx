@@ -132,14 +132,14 @@ export default function DevicesPage() {
     >
       {/* Editorial Hardware Banner featuring our bespoke generated image */}
       <div className="mb-6 rounded-[20px] bg-shell p-2 grid md:grid-cols-12 gap-2 overflow-hidden">
-        <div className="md:col-span-5 rounded-[15px] overflow-hidden relative min-h-[200px]">
+        <div className="md:col-span-5 min-w-0 rounded-[15px] overflow-hidden relative min-h-[180px] sm:min-h-[200px]">
           <img
             src="/images/iot-sensor-node.jpg"
             alt="FlockLine Device"
             className="w-full h-full object-cover"
           />
         </div>
-        <div className="md:col-span-7 p-5 sm:p-6 text-on-shell flex flex-col justify-center">
+        <div className="md:col-span-7 min-w-0 p-4 sm:p-6 text-on-shell flex flex-col justify-center">
           <EyebrowChip className="w-fit mb-3">MQTT + HTTP · ANTI-REPLAY READY</EyebrowChip>
           <h2 className="font-display text-2xl font-semibold tracking-tight">
             {lang === 'hi'

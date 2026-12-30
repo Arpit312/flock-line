@@ -208,7 +208,7 @@ export function AppShell({
       </aside>
 
       {/* ── Mobile Header ─────────────────────────────────────────────── */}
-      <div className="lg:hidden flex items-center justify-between px-4 py-3 bg-shell text-on-shell sticky top-0 z-30">
+      <div className="lg:hidden h-[52px] flex items-center justify-between px-4 bg-shell text-on-shell sticky top-0 z-30">
         <div className="flex items-center gap-2">
           <button
             type="button"

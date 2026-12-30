@@ -276,7 +276,7 @@ export default function ShedsPage() {
           {activeShed && (
             <div className="grid lg:grid-cols-12 gap-5">
               {/* 24h Climate Chart */}
-              <div className="lg:col-span-8 rounded-[16px] border border-line bg-surface p-5">
+              <div className="lg:col-span-8 min-w-0 rounded-[16px] border border-line bg-surface p-4 sm:p-5">
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <div className="font-mono text-[11px] uppercase tracking-wider text-muted">
@@ -316,7 +316,7 @@ export default function ShedsPage() {
               </div>
 
               {/* Manual Control Override & Thresholds */}
-              <div className="lg:col-span-4 space-y-4">
+              <div className="lg:col-span-4 min-w-0 space-y-4">
                 <div className="rounded-[16px] border border-line bg-surface p-5">
                   <div className="flex items-center gap-2 text-sm font-semibold text-ink mb-2">
                     <Fan className="w-4 h-4 text-shell" />

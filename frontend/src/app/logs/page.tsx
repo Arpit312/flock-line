@@ -192,7 +192,7 @@ export default function LogsPage() {
       ) : tab === 'daily' ? (
         <div className="grid lg:grid-cols-12 gap-6">
           {/* Quick Big-Stepper Entry Card (≥48dp touch targets for farmers) */}
-          <form onSubmit={handleLogSubmit} className="lg:col-span-5 rounded-[18px] border border-line bg-surface p-5 space-y-4">
+          <form onSubmit={handleLogSubmit} className="lg:col-span-5 min-w-0 rounded-[18px] border border-line bg-surface p-4 sm:p-5 space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-[10px] font-mono uppercase text-muted mb-1">Batch</label>
@@ -278,7 +278,7 @@ export default function LogsPage() {
           </form>
 
           {/* Recent Append-only Ledger */}
-          <div className="lg:col-span-7 rounded-[18px] border border-line bg-surface p-5">
+          <div className="lg:col-span-7 min-w-0 rounded-[18px] border border-line bg-surface p-4 sm:p-5">
             <h2 className="font-display text-lg font-semibold text-ink mb-3">
               {lang === 'hi' ? 'हाल के लॉग (ऑफ़लाइन-सेफ़ लेजर)' : 'Recent log ledger'}
             </h2>
@@ -309,7 +309,7 @@ export default function LogsPage() {
         </div>
       ) : (
         <div className="grid lg:grid-cols-12 gap-6">
-          <form onSubmit={handleWeightSubmit} className="lg:col-span-5 rounded-[18px] border border-line bg-surface p-5 space-y-4">
+          <form onSubmit={handleWeightSubmit} className="lg:col-span-5 min-w-0 rounded-[18px] border border-line bg-surface p-4 sm:p-5 space-y-4">
             <div className="flex items-center gap-2 font-display text-lg font-semibold text-ink">
               <Scale className="w-5 h-5 text-shell" />
               <span>{lang === 'hi' ? 'नया वज़न सैंपल' : 'Record weight sample'}</span>
@@ -339,7 +339,7 @@ export default function LogsPage() {
             <PrimaryButton type="submit" disabled={busy} className="w-full">Save weight sample</PrimaryButton>
           </form>
 
-          <div className="lg:col-span-7 rounded-[18px] border border-line bg-surface p-5">
+          <div className="lg:col-span-7 min-w-0 rounded-[18px] border border-line bg-surface p-4 sm:p-5">
             <h2 className="font-display text-lg font-semibold text-ink mb-3">Saved weight samples</h2>
             {(weightsQuery.data?.samples ?? []).length === 0 ? (
               <div className="py-10 text-center text-sm text-muted">No weight samples recorded yet.</div>

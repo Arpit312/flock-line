@@ -271,7 +271,7 @@ export default function LoginPage() {
 
       <div className="min-h-screen w-full bg-shell flex flex-col lg:grid lg:grid-cols-12">
         {/* Left Full-Height Editorial Image Panel */}
-        <div className="relative lg:col-span-6 min-h-[240px] lg:min-h-screen overflow-hidden flex flex-col justify-between p-7 sm:p-10 text-on-shell">
+        <div className="relative lg:col-span-6 min-w-0 min-h-[240px] lg:min-h-screen overflow-hidden flex flex-col justify-between p-6 sm:p-10 text-on-shell">
           <img
             src="/images/farm-exterior.jpg"
             alt="Modern smart poultry farm exterior at sunrise"
@@ -314,7 +314,7 @@ export default function LoginPage() {
         </div>
 
         {/* Right Full-Height White Auth Form Panel */}
-        <div className="flex-1 lg:col-span-6 bg-surface mx-2 mb-2 rounded-[18px] lg:m-2 lg:rounded-[20px] p-5 sm:p-10 lg:p-14 flex flex-col justify-center">
+        <div className="flex-1 lg:col-span-6 min-w-0 bg-surface mx-2 mb-2 rounded-[18px] lg:m-2 lg:rounded-[20px] p-5 sm:p-10 lg:p-14 flex flex-col justify-center">
           <div className="w-full max-w-md mx-auto">
             <Link
               to="/"

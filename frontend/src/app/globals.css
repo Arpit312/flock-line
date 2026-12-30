@@ -76,8 +76,14 @@ body {
   background-color: var(--bg-page);
   color: var(--text);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-  overflow-x: hidden;
+  overflow-x: clip;
+  max-width: 100%;
   -webkit-tap-highlight-color: transparent;
+}
+
+a,
+button {
+  touch-action: manipulation;
 }
 
 .no-scrollbar::-webkit-scrollbar {
