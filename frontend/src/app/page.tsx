@@ -33,12 +33,12 @@ export default function LandingPage() {
 
   return (
     <div className="min-h-screen bg-page text-body">
-      {/* ── Top Nav (Full width, crisp solid bar — zero blur lag) ────── */}
+      {/* ── Top Nav (Full width, crisp solid bar — fits 360px cleanly) ── */}
       <header className="sticky top-0 z-30 bg-nav border-b border-line/80">
-        <div className="w-full px-6 sm:px-10 lg:px-14 h-16 flex items-center justify-between gap-4">
-          <Link to="/" className="flex items-center gap-2.5 shrink-0">
-            <FlockLineMark size={26} />
-            <span className="font-display font-semibold text-xl tracking-tight text-ink">
+        <div className="w-full px-4 sm:px-10 lg:px-14 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <Link to="/" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <FlockLineMark size={24} />
+            <span className="font-display font-semibold text-lg sm:text-xl tracking-tight text-ink">
               {t('brand')}
             </span>
           </Link>
@@ -61,11 +61,11 @@ export default function LandingPage() {
             </Link>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-              className="px-2.5 py-1.5 rounded-[7px] border border-line bg-surface text-xs font-mono font-medium text-ink hover:bg-page transition-colors cursor-pointer"
+              className="px-2 sm:px-2.5 py-1.5 rounded-[7px] border border-line bg-surface text-[11px] sm:text-xs font-mono font-medium text-ink hover:bg-page transition-colors cursor-pointer"
             >
               {lang === 'en' ? 'हिंदी' : 'EN'}
             </button>
@@ -77,17 +77,17 @@ export default function LandingPage() {
             </Link>
             <Link
               to="/dashboard"
-              className="group inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] bg-primary text-on-shell text-sm font-medium transition-all hover:-translate-y-0.5 hover:shadow-md"
+              className="group inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap px-3 sm:px-4 py-2 sm:py-2.5 rounded-[10px] bg-primary text-on-shell text-xs sm:text-sm font-medium transition-all hover:-translate-y-0.5 hover:shadow-md"
             >
               <span>{t('openWorkspace')}</span>
-              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-transform group-hover:translate-x-1" />
             </Link>
           </div>
         </div>
       </header>
 
       {/* ── Asymmetric Editorial Hero (Full-Screen width) ──────────────── */}
-      <section className="w-full px-6 sm:px-10 lg:px-14 pt-12 pb-8 lg:pt-16 lg:pb-10">
+      <section className="w-full px-4 sm:px-10 lg:px-14 pt-8 pb-6 sm:pt-12 sm:pb-8 lg:pt-16 lg:pb-10">
         <FadeRise delay={0.05}>
           <EyebrowChip>{t('heroEyebrow')}</EyebrowChip>
         </FadeRise>
@@ -126,14 +126,49 @@ export default function LandingPage() {
       </section>
 
       {/* ── Signature Deep-Aubergine Product Frame Preview (Scroll Scale) ─ */}
-      <section className="w-full px-4 sm:px-10 lg:px-14 pb-16">
+      <section className="w-full px-3 sm:px-10 lg:px-14 pb-12 sm:pb-16">
         <div ref={previewRef}>
         <motion.div
           style={{ scale: previewScale, y: previewY }}
-          className="rounded-[24px] lg:rounded-[28px] bg-shell p-2 sm:p-3 product-frame-shadow overflow-hidden will-change-transform origin-top"
+          className="rounded-[20px] sm:rounded-[24px] lg:rounded-[28px] bg-shell p-2 sm:p-3 product-frame-shadow overflow-hidden will-change-transform origin-top"
         >
-          <div className="grid lg:grid-cols-12 min-h-[480px] gap-2">
-            {/* Sidebar Preview */}
+          <div className="grid lg:grid-cols-12 min-h-[420px] lg:min-h-[480px] gap-2">
+            {/* Mobile Compact Aubergine Nav Bar (preserves exact desktop signature frame) */}
+            <div className="lg:hidden flex flex-col gap-2 px-2 pt-1.5 pb-1 text-on-shell">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <FlockLineMark light size={18} />
+                  <span className="font-display font-semibold text-sm">{t('brand')}</span>
+                </div>
+                <span className="text-[9px] font-mono text-on-shell-muted/80 uppercase tracking-wider">
+                  LIVE API
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-[11px]">
+                <Link to="/dashboard" className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] bg-shell-selected text-on-shell font-medium">
+                  <Thermometer className="w-3 h-3" />
+                  <span>{t('navHome')}</span>
+                </Link>
+                <Link to="/sheds" className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] text-on-shell-muted">
+                  <Layers className="w-3 h-3" />
+                  <span>{t('navSheds')}</span>
+                </Link>
+                <Link to="/batches" className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] text-on-shell-muted">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>{t('navBatches')}</span>
+                </Link>
+                <Link to="/devices" className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] text-on-shell-muted">
+                  <Cpu className="w-3 h-3" />
+                  <span>{t('navDevices')}</span>
+                </Link>
+                <Link to="/alerts" className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[8px] text-on-shell-muted">
+                  <Bell className="w-3 h-3" />
+                  <span>{t('navAlerts')}</span>
+                </Link>
+              </div>
+            </div>
+
+            {/* Sidebar Preview (Desktop) */}
             <div className="hidden lg:flex lg:col-span-2 flex-col justify-between p-4 text-on-shell">
               <div>
                 <div className="flex items-center gap-2 mb-6">
@@ -274,8 +309,8 @@ export default function LandingPage() {
       </section>
 
       {/* ── Editorial Feature Cards (videos with hover zoom & sheen) ────── */}
-      <section className="w-full px-6 sm:px-10 lg:px-14 pb-20">
-        <div className="grid md:grid-cols-2 gap-6">
+      <section className="w-full px-4 sm:px-10 lg:px-14 pb-16 sm:pb-20">
+        <div className="grid md:grid-cols-2 gap-4 sm:gap-6">
           <Link
             to="/devices"
             className="group rounded-[20px] bg-surface border border-line overflow-hidden flex flex-col focus-visible:outline-2 focus-visible:outline-shell"

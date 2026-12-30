@@ -265,10 +265,10 @@ export function AppShell({
         </div>
       )}
 
-      {/* ── Full-Screen Inset White Main Panel ────────────────────────── */}
-      <main className="flex-1 bg-surface lg:m-2 lg:rounded-[20px] flex flex-col min-w-0 min-h-[calc(100vh-1rem)]">
+      {/* ── Full-Screen Inset White Main Panel (exact desktop frame on mobile too) ── */}
+      <main className="flex-1 bg-surface mx-1.5 mb-1.5 rounded-[16px] lg:m-2 lg:rounded-[20px] flex flex-col min-w-0 min-h-[calc(100vh-4.5rem)] lg:min-h-[calc(100vh-1rem)]">
         {/* Page Header with Back Button */}
-        <header className="px-5 sm:px-8 py-4 border-b border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sticky top-0 bg-surface z-20 lg:rounded-t-[20px]">
+        <header className="px-4 sm:px-8 py-3 sm:py-4 border-b border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 sticky top-[52px] lg:top-0 bg-surface z-20 rounded-t-[16px] lg:rounded-t-[20px]">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -310,7 +310,7 @@ export function AppShell({
         </header>
 
         {/* Full-Width Page Content with smooth GPU transition */}
-        <div className="flex-1 w-full px-5 sm:px-8 py-6 overflow-x-hidden pb-24 lg:pb-8">
+        <div className="flex-1 w-full px-4 sm:px-8 py-4 sm:py-6 overflow-x-hidden pb-24 lg:pb-8">
           <motion.div
             key={pathname}
             initial={{ opacity: 0, y: 6 }}
@@ -322,8 +322,8 @@ export function AppShell({
         </div>
       </main>
 
-      {/* ── Mobile Bottom Tab Bar (< 768px) ───────────────────────────── */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-surface border-t border-line flex items-center justify-around py-2 px-1 z-30">
+      {/* ── Mobile Bottom Tab Bar (< 1024px, safe-area aware) ─────────── */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 bg-surface/95 border-t border-line flex items-center justify-around py-1.5 pb-[calc(0.4rem+env(safe-area-inset-bottom))] px-1 z-30">
         {[
           { href: '/dashboard', key: 'navHome' as const, icon: Home },
           { href: '/sheds', key: 'navSheds' as const, icon: Thermometer },

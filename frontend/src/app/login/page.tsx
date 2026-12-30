@@ -314,7 +314,7 @@ export default function LoginPage() {
         </div>
 
         {/* Right Full-Height White Auth Form Panel */}
-        <div className="flex-1 lg:col-span-6 bg-surface lg:m-2 lg:rounded-[20px] p-7 sm:p-12 lg:p-14 flex flex-col justify-center">
+        <div className="flex-1 lg:col-span-6 bg-surface mx-2 mb-2 rounded-[18px] lg:m-2 lg:rounded-[20px] p-5 sm:p-10 lg:p-14 flex flex-col justify-center">
           <div className="w-full max-w-md mx-auto">
             <Link
               to="/"

@@ -135,7 +135,7 @@ export default function DashboardPage() {
       }
     >
       {/* Top KPI Strip (No naked numbers) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 mb-5 sm:mb-6">
         <KpiTile
           label={lang === 'hi' ? 'कुल शेड्स' : 'SHEDS'}
           value={sheds.length}
