@@ -31,6 +31,7 @@ export interface UserSummary {
   name: string;
   phoneMasked: string;
   language: 'hi' | 'en';
+  isPlatformAdmin?: boolean;
 }
 
 interface AuthCtx {

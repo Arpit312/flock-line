@@ -9,6 +9,7 @@ const userSchema = new Schema(
     emailHash: { type: String, default: null, index: true },
     emailMasked: { type: String, default: '' },
     passwordHash: { type: String, default: null },
+    isPlatformAdmin: { type: Boolean, default: false, index: true },
     name: { type: String, default: '' },
     language: { type: String, enum: ['hi', 'en'], default: 'hi' },
     status: { type: String, enum: ['active', 'suspended'], default: 'active' },
@@ -81,6 +82,7 @@ auditLogSchema.index({ farmId: 1, seq: 1 }, { unique: true });
 const farmSchema = new Schema(
   {
     name: { type: String, required: true },
+    organisationId: { type: Schema.Types.ObjectId, ref: 'Organisation', default: null, index: true },
     village: { type: String, default: '' },
     district: { type: String, default: '' },
     state: { type: String, default: '' },
@@ -371,5 +373,42 @@ export const DeviceModel: AnyModel = getModel('Device', deviceSchema);
 export const ClaimCodeModel: AnyModel = getModel('ClaimCode', claimCodeSchema);
 export const ReadingModel: AnyModel = getModel('Reading', readingSchema);
 export const ThresholdModel: AnyModel = getModel('Threshold', thresholdSchema);
+const organisationSchema = new Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    code: { type: String, required: true, unique: true, uppercase: true, trim: true, index: true },
+    contactEmail: { type: String, default: '', trim: true },
+    contactPhone: { type: String, default: '', trim: true },
+    city: { type: String, default: '', trim: true },
+    state: { type: String, default: '', trim: true },
+    status: { type: String, enum: ['active', 'suspended'], default: 'active', index: true },
+    notes: { type: String, default: '', trim: true },
+    createdByUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  },
+  { timestamps: true, strict: true },
+);
+
+const supportTicketSchema = new Schema(
+  {
+    farmId: { type: Schema.Types.ObjectId, ref: 'Farm', default: null, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    subject: { type: String, required: true, trim: true },
+    message: { type: String, required: true, trim: true },
+    category: {
+      type: String,
+      enum: ['device', 'account', 'climate', 'technical', 'other'],
+      default: 'technical',
+    },
+    priority: { type: String, enum: ['low', 'medium', 'high'], default: 'medium' },
+    status: { type: String, enum: ['open', 'in_progress', 'resolved'], default: 'open', index: true },
+    adminReply: { type: String, default: '', trim: true },
+    resolvedAt: { type: Date, default: null },
+  },
+  { timestamps: true, strict: true },
+);
+supportTicketSchema.index({ status: 1, createdAt: -1 });
+
 export const AlertModel: AnyModel = getModel('Alert', alertSchema);
 export const ControlActionModel: AnyModel = getModel('ControlAction', controlActionSchema);
+export const OrganisationModel: AnyModel = getModel('Organisation', organisationSchema);
+export const SupportTicketModel: AnyModel = getModel('SupportTicket', supportTicketSchema);

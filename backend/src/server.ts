@@ -68,12 +68,14 @@ import {
   FarmModel,
   LogEntryModel,
   MembershipModel,
+  OrganisationModel,
   OtpChallengeModel,
   ProfileModel,
   ReadingModel,
   SaleLotModel,
   SessionModel,
   ShedModel,
+  SupportTicketModel,
   ThresholdModel,
   UserModel,
   WeightSampleModel,
@@ -156,6 +158,79 @@ const iotTelemetryLimiter = rateLimit({
   },
 });
 
+const adminLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: 'RATE_LIMITED',
+      messageEn: 'Too many admin requests. Please slow down.',
+      messageHi: 'बहुत अधिक एडमिन अनुरोध। कृपया प्रतीक्षा करें।',
+    },
+  },
+});
+
+// Strict Zod schemas for Admin APIs
+const CreateOrganisationSchema = z
+  .object({
+    name: z.string().trim().min(2).max(100),
+    code: z.string().trim().min(2).max(24).regex(/^[a-zA-Z0-9_-]+$/),
+    contactEmail: z.string().email().max(160).optional().or(z.literal('')),
+    contactPhone: z.string().max(24).optional(),
+    city: z.string().max(80).optional(),
+    state: z.string().max(80).optional(),
+    notes: z.string().max(500).optional(),
+  })
+  .strict();
+
+const UpdateOrganisationSchema = z
+  .object({
+    name: z.string().trim().min(2).max(100).optional(),
+    contactEmail: z.string().email().max(160).optional().or(z.literal('')),
+    contactPhone: z.string().max(24).optional(),
+    city: z.string().max(80).optional(),
+    state: z.string().max(80).optional(),
+    status: z.enum(['active', 'suspended']).optional(),
+    notes: z.string().max(500).optional(),
+  })
+  .strict();
+
+const UpdateAdminUserSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    status: z.enum(['active', 'suspended']).optional(),
+    isPlatformAdmin: z.boolean().optional(),
+    membershipId: z.string().optional(),
+    role: z.enum(['owner', 'manager', 'worker', 'vet', 'integrator_staff', 'installer', 'admin']).optional(),
+  })
+  .strict();
+
+const UpdateAdminProfileSchema = z
+  .object({
+    verified: z.boolean(),
+    sourceNote: z.string().max(300).optional(),
+  })
+  .strict();
+
+const CreateSupportTicketSchema = z
+  .object({
+    subject: z.string().trim().min(3).max(120),
+    message: z.string().trim().min(5).max(2000),
+    category: z.enum(['device', 'account', 'climate', 'technical', 'other']).optional(),
+    priority: z.enum(['low', 'medium', 'high']).optional(),
+  })
+  .strict();
+
+const UpdateSupportTicketSchema = z
+  .object({
+    status: z.enum(['open', 'in_progress', 'resolved']).optional(),
+    priority: z.enum(['low', 'medium', 'high']).optional(),
+    adminReply: z.string().max(2000).optional(),
+  })
+  .strict();
+
 // Strict Zod schemas for auth & profile routes
 const LoginBodySchema = z
   .object({
@@ -226,6 +301,7 @@ const rawExpressMiddlewares = new Set<unknown>([
   refreshLimiter,
   iotClaimLimiter,
   iotTelemetryLimiter,
+  adminLimiter,
 ]);
 
 (['get', 'post', 'put', 'patch', 'delete'] as const).forEach((method) => {
@@ -283,6 +359,23 @@ function setAuthCookies(reply: Response, accessToken: string, refreshToken: stri
 
 const DEMO_EMAIL = (process.env.DEMO_EMAIL ?? 'demo@flockline.app').trim().toLowerCase();
 const DEMO_PASSWORD = process.env.DEMO_PASSWORD ?? 'FlockLine@123';
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL ?? 'admin@flockline.app').trim().toLowerCase();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'Admin@FlockLine123';
+
+/** Strict backend guard — EVERY /api/v1/admin/* route MUST call this */
+async function requirePlatformAdmin(req: Request) {
+  const ctx = await requireAuth(req);
+  const user = await UserModel.findById(ctx.userId).lean<any>();
+  if (!user || user.status !== 'active' || user.isPlatformAdmin !== true) {
+    throw new ApiError(
+      403,
+      'ADMIN_REQUIRED',
+      'Platform administrator privileges required.',
+      'इस कार्य के लिए एडमिन अनुमति आवश्यक है।',
+    );
+  }
+  return { ...ctx, adminUser: user };
+}
 
 function normalizeLoginIdentifier(raw: string): { kind: 'email' | 'phone'; canonical: string; hash: string; masked: string } | null {
   const value = raw.trim();
@@ -334,6 +427,7 @@ async function issueUserSessionResponse(user: any, req: Request, reply: Response
       name: user.name,
       phoneMasked: user.phoneMasked,
       language: user.language,
+      isPlatformAdmin: Boolean(user.isPlatformAdmin),
     },
     farms: memberships
       .filter((m) => m.farmId)
@@ -412,6 +506,42 @@ async function ensureDemoUser() {
   return user;
 }
 
+async function ensureAdminUser() {
+  const identifier = `email:${ADMIN_EMAIL}`;
+  const adminHash = phoneBlindIndex(identifier);
+  let user = await UserModel.findOne({ phoneHash: adminHash });
+  if (!user) {
+    user = await UserModel.create({
+      phoneEncrypted: encryptPii(identifier),
+      phoneHash: adminHash,
+      phoneMasked: maskEmail(ADMIN_EMAIL),
+      emailHash: adminHash,
+      emailMasked: maskEmail(ADMIN_EMAIL),
+      passwordHash: hashPassword(ADMIN_PASSWORD),
+      isPlatformAdmin: true,
+      name: 'Platform Admin',
+      language: 'en',
+      status: 'active',
+    });
+  } else {
+    let dirty = false;
+    if (!user.passwordHash || !verifyPassword(ADMIN_PASSWORD, user.passwordHash)) {
+      user.passwordHash = hashPassword(ADMIN_PASSWORD);
+      dirty = true;
+    }
+    if (!user.isPlatformAdmin) {
+      user.isPlatformAdmin = true;
+      dirty = true;
+    }
+    if (user.status !== 'active') {
+      user.status = 'active';
+      dirty = true;
+    }
+    if (dirty) await user.save();
+  }
+  return user;
+}
+
 let initialized = false;
 
 export async function initializeApp() {
@@ -466,9 +596,11 @@ export async function initializeApp() {
     console.info('✅ Connected to MongoDB');
     try {
       await ensureDemoUser();
+      await ensureAdminUser();
       console.info(`✅ Demo account ready: ${DEMO_EMAIL}`);
+      console.info(`✅ Platform Admin account ready: ${ADMIN_EMAIL}`);
     } catch (seedErr) {
-      console.warn('⚠️ Demo account seed skipped:', (seedErr as Error).message);
+      console.warn('⚠️ Account seed skipped:', (seedErr as Error).message);
     }
   } catch (err) {
     console.warn(
@@ -602,14 +734,18 @@ export async function initializeApp() {
       );
     }
 
-    // Always guarantee the fixed demo account exists and works
+    // Always guarantee the fixed demo & platform admin accounts exist and work
     const isDemoLogin =
       parsed.kind === 'email' && rawIdentifier.toLowerCase() === DEMO_EMAIL && password === DEMO_PASSWORD;
-    let user = isDemoLogin
-      ? await ensureDemoUser()
-      : await UserModel.findOne({ $or: [{ phoneHash: parsed.hash }, { emailHash: parsed.hash }] });
+    const isAdminLogin =
+      parsed.kind === 'email' && rawIdentifier.toLowerCase() === ADMIN_EMAIL && password === ADMIN_PASSWORD;
+    let user = isAdminLogin
+      ? await ensureAdminUser()
+      : isDemoLogin
+        ? await ensureDemoUser()
+        : await UserModel.findOne({ $or: [{ phoneHash: parsed.hash }, { emailHash: parsed.hash }] });
 
-    if (!user || (!isDemoLogin && !verifyPassword(password, user.passwordHash))) {
+    if (!user || (!isDemoLogin && !isAdminLogin && !verifyPassword(password, user.passwordHash))) {
       throw new ApiError(
         401,
         'INVALID_CREDENTIALS',
@@ -806,6 +942,7 @@ export async function initializeApp() {
         name: user.name,
         phoneMasked: user.phoneMasked,
         language: user.language,
+        isPlatformAdmin: Boolean(user.isPlatformAdmin),
       },
       farms: memberships
         .filter((m) => m.farmId)
@@ -932,6 +1069,7 @@ export async function initializeApp() {
         name: user.name,
         phoneMasked: user.phoneMasked,
         language: user.language,
+        isPlatformAdmin: Boolean(user.isPlatformAdmin),
       },
       farms: memberships
         .filter((m) => m.farmId)
@@ -1029,6 +1167,7 @@ export async function initializeApp() {
         name: user.name,
         phoneMasked: user.phoneMasked,
         language: user.language,
+        isPlatformAdmin: Boolean(user.isPlatformAdmin),
       },
       farms: memberships
         .filter((m) => m.farmId)
@@ -1107,6 +1246,7 @@ export async function initializeApp() {
         name: user.name,
         phoneMasked: user.phoneMasked,
         language: user.language,
+        isPlatformAdmin: Boolean(user.isPlatformAdmin),
       },
       farms: memberships
         .filter((m) => m.farmId)
@@ -1866,6 +2006,426 @@ export async function initializeApp() {
     reply.setHeader('Content-Type', 'text/csv; charset=utf-8');
     reply.setHeader('Content-Disposition', 'attachment; filename="flockline-logs.csv"');
     return reply.send(header + rows);
+  });
+
+  // ── FARMER SUPPORT TICKETS ─────────────────────────────────────────────────
+  app.get('/api/v1/farms/:farmId/support', async (req: Request) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    assertValidObjectId(farmId, 'farmId');
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const tickets = await SupportTicketModel.find({ farmId }).sort({ createdAt: -1 }).limit(50).lean<any[]>();
+    return { tickets: tickets.map((t) => ({ ...t, id: String(t._id) })) };
+  });
+
+  app.post('/api/v1/farms/:farmId/support', async (req: Request, reply: Response) => {
+    const ctx = await requireAuth(req);
+    const { farmId } = req.params as { farmId: string };
+    assertValidObjectId(farmId, 'farmId');
+    await requireFarmRole(ctx.userId, farmId, READ_ROLES);
+    const body = CreateSupportTicketSchema.parse(req.body ?? {});
+    const ticket = await SupportTicketModel.create({
+      farmId,
+      userId: ctx.userId,
+      subject: body.subject,
+      message: body.message,
+      category: body.category ?? 'technical',
+      priority: body.priority ?? 'medium',
+      status: 'open',
+    });
+    return reply.status(201).send({ ticket: { ...ticket.toObject(), id: String(ticket._id) } });
+  });
+
+  // ── PLATFORM ADMIN PANEL APIs (Strictly protected by requirePlatformAdmin) ──
+  app.get('/api/v1/admin/overview', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const [
+      totalOrganisations,
+      suspendedOrganisations,
+      totalFarms,
+      totalUsers,
+      suspendedUsers,
+      totalDevices,
+      onlineDevices,
+      activeAlerts,
+      openTickets,
+      recentAudits,
+    ] = await Promise.all([
+      OrganisationModel.countDocuments({}),
+      OrganisationModel.countDocuments({ status: 'suspended' }),
+      FarmModel.countDocuments({ archivedAt: null }),
+      UserModel.countDocuments({}),
+      UserModel.countDocuments({ status: 'suspended' }),
+      DeviceModel.countDocuments({ status: { $ne: 'revoked' } }),
+      DeviceModel.countDocuments({ status: 'online' }),
+      AlertModel.countDocuments({ state: { $ne: 'resolved' } }),
+      SupportTicketModel.countDocuments({ status: { $ne: 'resolved' } }),
+      AuditLogModel.find({})
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .populate('actorUserId', 'name phoneMasked')
+        .populate('farmId', 'name')
+        .lean<any[]>(),
+    ]);
+
+    return {
+      stats: {
+        totalOrganisations,
+        suspendedOrganisations,
+        totalFarms,
+        totalUsers,
+        suspendedUsers,
+        totalDevices,
+        onlineDevices,
+        activeAlerts,
+        openTickets,
+      },
+      recentAudits: recentAudits.map((a) => ({
+        id: String(a._id),
+        seq: a.seq,
+        action: a.action,
+        entityType: a.entityType,
+        summary: a.summary,
+        createdAt: a.createdAt,
+        actorName: a.actorUserId?.name || a.actorUserId?.phoneMasked || 'System',
+        farmName: a.farmId?.name || 'Platform',
+      })),
+    };
+  });
+
+  // Admin: Organisations
+  app.get('/api/v1/admin/organisations', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const [orgs, farmCounts] = await Promise.all([
+      OrganisationModel.find({}).sort({ createdAt: -1 }).lean<any[]>(),
+      FarmModel.aggregate([
+        { $match: { organisationId: { $ne: null } } },
+        { $group: { _id: '$organisationId', count: { $sum: 1 } } },
+      ]),
+    ]);
+    const countMap = new Map<string, number>();
+    for (const row of farmCounts) countMap.set(String(row._id), row.count);
+    return {
+      organisations: orgs.map((o) => ({
+        id: String(o._id),
+        name: o.name,
+        code: o.code,
+        contactEmail: o.contactEmail ?? '',
+        contactPhone: o.contactPhone ?? '',
+        city: o.city ?? '',
+        state: o.state ?? '',
+        status: o.status,
+        notes: o.notes ?? '',
+        farmCount: countMap.get(String(o._id)) ?? 0,
+        createdAt: o.createdAt,
+      })),
+    };
+  });
+
+  app.post('/api/v1/admin/organisations', adminLimiter, async (req: Request, reply: Response) => {
+    const { userId } = await requirePlatformAdmin(req);
+    const body = CreateOrganisationSchema.parse(req.body ?? {});
+    const org = await OrganisationModel.create({
+      name: body.name,
+      code: body.code.toUpperCase(),
+      contactEmail: body.contactEmail ?? '',
+      contactPhone: body.contactPhone ?? '',
+      city: body.city ?? '',
+      state: body.state ?? '',
+      notes: body.notes ?? '',
+      status: 'active',
+      createdByUserId: userId,
+    });
+    const anyFarm = await FarmModel.findOne({}).select('_id').lean<any>();
+    if (anyFarm) {
+      await appendAuditLog({
+        farmId: String(anyFarm._id),
+        actorUserId: userId,
+        action: 'admin.org.create',
+        entityType: 'organisation',
+        entityId: String(org._id),
+        summary: `Created organisation ${org.name} (${org.code})`,
+      });
+    }
+    return reply.status(201).send({
+      organisation: { ...org.toObject(), id: String(org._id), farmCount: 0 },
+    });
+  });
+
+  app.patch('/api/v1/admin/organisations/:orgId', adminLimiter, async (req: Request) => {
+    const { userId } = await requirePlatformAdmin(req);
+    const { orgId } = req.params as { orgId: string };
+    assertValidObjectId(orgId, 'orgId');
+    const body = UpdateOrganisationSchema.parse(req.body ?? {});
+    const org = await OrganisationModel.findByIdAndUpdate(orgId, body, { new: true }).lean<any>();
+    if (!org) throw new ApiError(404, 'ORG_NOT_FOUND', 'Organisation not found', 'संगठन नहीं मिला');
+    const anyFarm = await FarmModel.findOne({}).select('_id').lean<any>();
+    if (anyFarm) {
+      await appendAuditLog({
+        farmId: String(anyFarm._id),
+        actorUserId: userId,
+        action: body.status ? `admin.org.${body.status}` : 'admin.org.update',
+        entityType: 'organisation',
+        entityId: orgId,
+        summary: `Updated organisation ${org.name}${body.status ? ` -> ${body.status}` : ''}`,
+      });
+    }
+    return { organisation: { ...org, id: String(org._id) } };
+  });
+
+  // Admin: Users & Roles
+  app.get('/api/v1/admin/users', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const [users, memberships] = await Promise.all([
+      UserModel.find({})
+        .select('name phoneMasked emailMasked language status isPlatformAdmin lastLoginAt createdAt')
+        .sort({ createdAt: -1 })
+        .lean<any[]>(),
+      MembershipModel.find({})
+        .populate('farmId', 'name')
+        .lean<any[]>(),
+    ]);
+    const memberMap = new Map<string, any[]>();
+    for (const m of memberships) {
+      const uid = String(m.userId);
+      const list = memberMap.get(uid) ?? [];
+      list.push({
+        id: String(m._id),
+        farmId: m.farmId ? String(m.farmId._id) : '',
+        farmName: m.farmId?.name ?? 'Unknown Farm',
+        role: m.role,
+        permission: m.permission,
+        status: m.status,
+      });
+      memberMap.set(uid, list);
+    }
+    return {
+      users: users.map((u) => ({
+        id: String(u._id),
+        name: u.name || 'Unnamed User',
+        phoneMasked: u.phoneMasked,
+        emailMasked: u.emailMasked || '',
+        language: u.language,
+        status: u.status,
+        isPlatformAdmin: Boolean(u.isPlatformAdmin),
+        lastLoginAt: u.lastLoginAt,
+        createdAt: u.createdAt,
+        memberships: memberMap.get(String(u._id)) ?? [],
+      })),
+    };
+  });
+
+  app.patch('/api/v1/admin/users/:userId', adminLimiter, async (req: Request) => {
+    const { userId: adminId } = await requirePlatformAdmin(req);
+    const { userId } = req.params as { userId: string };
+    assertValidObjectId(userId, 'userId');
+    const body = UpdateAdminUserSchema.parse(req.body ?? {});
+
+    if (userId === adminId && (body.status === 'suspended' || body.isPlatformAdmin === false)) {
+      throw new ApiError(400, 'SELF_LOCKOUT', 'You cannot suspend or demote your own admin account.', 'आप अपने स्वयं के एडमिन अकाउंट को निलंबित या हटा नहीं सकते।');
+    }
+
+    const update: Record<string, unknown> = {};
+    if (body.name) update.name = body.name;
+    if (body.status) update.status = body.status;
+    if (typeof body.isPlatformAdmin === 'boolean') update.isPlatformAdmin = body.isPlatformAdmin;
+
+    const target = await UserModel.findByIdAndUpdate(userId, update, { new: true }).lean<any>();
+    if (!target) throw new ApiError(404, 'USER_NOT_FOUND', 'User not found', 'उपयोगकर्ता नहीं मिला');
+
+    if (body.status === 'suspended') {
+      await SessionModel.updateMany({ userId }, { revoked: true, revokedReason: 'admin_suspended' });
+    }
+
+    if (body.membershipId && body.role) {
+      assertValidObjectId(body.membershipId, 'membershipId');
+      await MembershipModel.findOneAndUpdate({ _id: body.membershipId, userId }, { role: body.role });
+    }
+
+    const anyFarm = await FarmModel.findOne({}).select('_id').lean<any>();
+    if (anyFarm) {
+      await appendAuditLog({
+        farmId: String(anyFarm._id),
+        actorUserId: adminId,
+        action: 'admin.user.update',
+        entityType: 'user',
+        entityId: userId,
+        summary: `Updated user ${target.phoneMasked}: ${Object.keys(update).join(', ') || body.role || 'membership'}`,
+      });
+    }
+
+    return {
+      user: {
+        id: String(target._id),
+        name: target.name,
+        phoneMasked: target.phoneMasked,
+        status: target.status,
+        isPlatformAdmin: Boolean(target.isPlatformAdmin),
+      },
+    };
+  });
+
+  // Admin: Devices (Global overview & revoke)
+  app.get('/api/v1/admin/devices', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const devices = await DeviceModel.find({})
+      .populate('farmId', 'name')
+      .populate('shedId', 'name')
+      .sort({ lastSeenAt: -1, createdAt: -1 })
+      .lean<any[]>();
+    return {
+      devices: devices.map((d) => ({
+        id: String(d._id),
+        deviceId: d.deviceId,
+        name: d.name,
+        deviceType: d.deviceType,
+        status: d.status,
+        farmName: d.farmId?.name ?? '—',
+        shedName: d.shedId?.name ?? '—',
+        hardwareSerial: d.hardwareSerial ?? '',
+        firmwareVersion: d.firmwareVersion ?? '',
+        lastSeenAt: d.lastSeenAt,
+        createdAt: d.createdAt,
+      })),
+    };
+  });
+
+  app.post('/api/v1/admin/devices/:deviceId/revoke', adminLimiter, async (req: Request) => {
+    const { userId } = await requirePlatformAdmin(req);
+    const { deviceId } = req.params as { deviceId: string };
+    const device = await DeviceModel.findOneAndUpdate({ deviceId }, { status: 'revoked' }, { new: true }).lean<any>();
+    if (!device) throw new ApiError(404, 'DEVICE_NOT_FOUND', 'Device not found', 'डिवाइस नहीं मिला');
+    await appendAuditLog({
+      farmId: String(device.farmId),
+      actorUserId: userId,
+      action: 'admin.device.revoked',
+      entityType: 'device',
+      entityId: deviceId,
+      summary: `Admin revoked device ${device.name} (${deviceId})`,
+    });
+    return { ok: true, status: 'revoked' };
+  });
+
+  // Admin: Standard Breed & Climate Profiles
+  app.get('/api/v1/admin/profiles', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const profiles = await ProfileModel.find({})
+      .populate('farmId', 'name')
+      .sort({ createdAt: -1 })
+      .lean<any[]>();
+    return {
+      profiles: profiles.map((p) => ({
+        id: String(p._id),
+        name: p.name,
+        breed: p.breed,
+        birdType: p.birdType,
+        verified: Boolean(p.verified),
+        sourceNote: p.sourceNote ?? '',
+        farmName: p.farmId?.name ?? 'Global',
+        curvePoints: Array.isArray(p.curve) ? p.curve.length : 0,
+        createdAt: p.createdAt,
+      })),
+    };
+  });
+
+  app.patch('/api/v1/admin/profiles/:profileId', adminLimiter, async (req: Request) => {
+    const { userId } = await requirePlatformAdmin(req);
+    const { profileId } = req.params as { profileId: string };
+    assertValidObjectId(profileId, 'profileId');
+    const body = UpdateAdminProfileSchema.parse(req.body ?? {});
+    const profile = await ProfileModel.findByIdAndUpdate(
+      profileId,
+      { verified: body.verified, ...(body.sourceNote !== undefined ? { sourceNote: body.sourceNote } : {}) },
+      { new: true },
+    ).lean<any>();
+    if (!profile) throw new ApiError(404, 'PROFILE_NOT_FOUND', 'Profile not found', 'प्रोफ़ाइल नहीं मिली');
+    await appendAuditLog({
+      farmId: String(profile.farmId),
+      actorUserId: userId,
+      action: body.verified ? 'admin.profile.verify' : 'admin.profile.unverify',
+      entityType: 'profile',
+      entityId: profileId,
+      summary: `Set profile ${profile.name} verified=${body.verified}`,
+    });
+    return { profile: { ...profile, id: String(profile._id) } };
+  });
+
+  // Admin: Platform-wide Audit Log
+  app.get('/api/v1/admin/audit', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const actionFilter = typeof req.query.action === 'string' ? req.query.action.trim() : '';
+    const filter: Record<string, unknown> = {};
+    if (actionFilter) {
+      filter.action = { $regex: actionFilter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+    }
+    const logs = await AuditLogModel.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .populate('actorUserId', 'name phoneMasked')
+      .populate('farmId', 'name')
+      .lean<any[]>();
+    return {
+      logs: logs.map((l) => ({
+        id: String(l._id),
+        seq: l.seq,
+        action: l.action,
+        entityType: l.entityType,
+        entityId: l.entityId ?? '',
+        summary: l.summary,
+        hash: l.hash,
+        actorName: l.actorUserId?.name || l.actorUserId?.phoneMasked || 'System',
+        farmName: l.farmId?.name || 'Platform',
+        createdAt: l.createdAt,
+      })),
+    };
+  });
+
+  // Admin: Support Tickets
+  app.get('/api/v1/admin/support', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const tickets = await SupportTicketModel.find({})
+      .sort({ createdAt: -1 })
+      .limit(150)
+      .populate('userId', 'name phoneMasked')
+      .populate('farmId', 'name')
+      .lean<any[]>();
+    return {
+      tickets: tickets.map((t) => ({
+        id: String(t._id),
+        subject: t.subject,
+        message: t.message,
+        category: t.category,
+        priority: t.priority,
+        status: t.status,
+        adminReply: t.adminReply ?? '',
+        userName: t.userId?.name || t.userId?.phoneMasked || 'Farmer',
+        farmName: t.farmId?.name || '—',
+        createdAt: t.createdAt,
+        resolvedAt: t.resolvedAt,
+      })),
+    };
+  });
+
+  app.patch('/api/v1/admin/support/:ticketId', adminLimiter, async (req: Request) => {
+    const { userId } = await requirePlatformAdmin(req);
+    const { ticketId } = req.params as { ticketId: string };
+    assertValidObjectId(ticketId, 'ticketId');
+    const body = UpdateSupportTicketSchema.parse(req.body ?? {});
+    const update: Record<string, unknown> = { ...body };
+    if (body.status === 'resolved') update.resolvedAt = new Date();
+    const ticket = await SupportTicketModel.findByIdAndUpdate(ticketId, update, { new: true }).lean<any>();
+    if (!ticket) throw new ApiError(404, 'TICKET_NOT_FOUND', 'Ticket not found', 'टिकट नहीं मिला');
+    if (ticket.farmId) {
+      await appendAuditLog({
+        farmId: String(ticket.farmId),
+        actorUserId: userId,
+        action: 'admin.support.update',
+        entityType: 'support_ticket',
+        entityId: ticketId,
+        summary: `Updated support ticket "${ticket.subject}" -> ${ticket.status}`,
+      });
+    }
+    return { ticket: { ...ticket, id: String(ticket._id) } };
   });
 
   // ── 404 Handler (JSON) ─────────────────────────────────────────────────────

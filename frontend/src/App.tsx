@@ -11,6 +11,13 @@ import LogsPage from '@/app/logs/page';
 import ProfilesPage from '@/app/profiles/page';
 import ReportsPage from '@/app/reports/page';
 import SettingsPage from '@/app/settings/page';
+import AdminOverviewPage from '@/app/admin/page';
+import AdminOrganisationsPage from '@/app/admin/organisations/page';
+import AdminUsersPage from '@/app/admin/users/page';
+import AdminDevicesPage from '@/app/admin/devices/page';
+import AdminProfilesPage from '@/app/admin/profiles/page';
+import AdminAuditPage from '@/app/admin/audit/page';
+import AdminSupportPage from '@/app/admin/support/page';
 
 export default function App() {
   return (
@@ -27,6 +34,16 @@ export default function App() {
       <Route path="/profiles" element={<ProfilesPage />} />
       <Route path="/reports" element={<ReportsPage />} />
       <Route path="/settings" element={<SettingsPage />} />
+
+      {/* Separate Platform Admin Panel */}
+      <Route path="/admin" element={<AdminOverviewPage />} />
+      <Route path="/admin/organisations" element={<AdminOrganisationsPage />} />
+      <Route path="/admin/users" element={<AdminUsersPage />} />
+      <Route path="/admin/devices" element={<AdminDevicesPage />} />
+      <Route path="/admin/profiles" element={<AdminProfilesPage />} />
+      <Route path="/admin/audit" element={<AdminAuditPage />} />
+      <Route path="/admin/support" element={<AdminSupportPage />} />
+
       <Route path="*" element={<LandingPage />} />
     </Routes>
   );

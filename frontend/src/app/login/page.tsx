@@ -68,12 +68,20 @@ export default function LoginPage() {
     setUseDevFallback(false);
   };
 
-  const completeAuth = async (res: { accessToken: string; farms: Array<{ id: string }> }) => {
+  const completeAuth = async (res: {
+    accessToken: string;
+    user?: { isPlatformAdmin?: boolean };
+    farms: Array<{ id: string }>;
+  }) => {
     setAccessToken(res.accessToken);
     if (res.farms.length > 0) {
       setActiveFarmId(res.farms[0]!.id);
     }
     await refreshMe();
+    if (res.user?.isPlatformAdmin) {
+      navigate('/admin');
+      return;
+    }
     navigate(res.farms.length > 0 ? '/dashboard' : '/onboarding');
   };
 
