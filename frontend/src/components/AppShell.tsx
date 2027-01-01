@@ -175,14 +175,6 @@ export function AppShell({
                 <div className="text-on-shell font-medium">{t('navLogs')}</div>
                 <div className="text-[11px] opacity-75">Offline-safe ledger</div>
               </Link>
-              {user?.isPlatformAdmin && (
-                <Link
-                  to="/admin"
-                  className="block pt-2 border-t border-white/10 text-peach font-medium hover:underline"
-                >
-                  Admin Console →
-                </Link>
-              )}
             </div>
           </div>
         </div>

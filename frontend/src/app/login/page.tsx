@@ -70,7 +70,6 @@ export default function LoginPage() {
 
   const completeAuth = async (res: {
     accessToken: string;
-    user?: { isPlatformAdmin?: boolean };
     farms: Array<{ id: string }>;
   }) => {
     setAccessToken(res.accessToken);
@@ -78,10 +77,6 @@ export default function LoginPage() {
       setActiveFarmId(res.farms[0]!.id);
     }
     await refreshMe();
-    if (res.user?.isPlatformAdmin) {
-      navigate('/admin');
-      return;
-    }
     navigate(res.farms.length > 0 ? '/dashboard' : '/onboarding');
   };
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { EyebrowChip, PrimaryButton, StatusChip } from '@/components/primitives';
 import { FlockLineMark } from '@/components/motion';
 import { apiFetch, setAccessToken } from '@/lib/api';
@@ -41,7 +41,7 @@ export default function AdminLoginPage() {
 
       setAccessToken(res.accessToken);
       await refreshMe();
-      navigate('/admin');
+      navigate('/');
     } catch (err: any) {
       setError(err?.message ?? 'Invalid admin credentials');
     } finally {
@@ -64,11 +64,10 @@ export default function AdminLoginPage() {
             </div>
           </div>
           <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] border border-line bg-page/70 text-xs font-medium text-ink hover:bg-page transition-colors"
+            to="/login"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] border border-line bg-page/70 text-xs font-medium text-ink"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Home</span>
+            <span>Admin Only</span>
           </Link>
         </div>
 

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 import {
-  ArrowLeft,
   Building2,
   Cpu,
   History,
@@ -21,13 +20,13 @@ import { FL_EASE, FlockLineMark } from './motion';
 import { PrimaryButton } from './primitives';
 
 const ADMIN_NAV = [
-  { href: '/admin', label: 'Overview', icon: LayoutDashboard, exact: true },
-  { href: '/admin/organisations', label: 'Organisations', icon: Building2 },
-  { href: '/admin/users', label: 'Users & Roles', icon: Users },
-  { href: '/admin/devices', label: 'Devices', icon: Cpu },
-  { href: '/admin/profiles', label: 'Breed Curves', icon: SlidersHorizontal },
-  { href: '/admin/audit', label: 'Audit Log', icon: History },
-  { href: '/admin/support', label: 'Support', icon: LifeBuoy },
+  { href: '/', label: 'Overview', icon: LayoutDashboard, exact: true },
+  { href: '/organisations', label: 'Organisations', icon: Building2 },
+  { href: '/users', label: 'Users & Roles', icon: Users },
+  { href: '/devices', label: 'Devices', icon: Cpu },
+  { href: '/profiles', label: 'Breed Curves', icon: SlidersHorizontal },
+  { href: '/audit', label: 'Audit Log', icon: History },
+  { href: '/support', label: 'Support', icon: LifeBuoy },
 ];
 
 export function AdminShell({
@@ -56,23 +55,21 @@ export function AdminShell({
 
   return (
     <div className="min-h-screen w-full bg-[#2B1633] flex flex-col lg:flex-row">
-      {/* ── Separate Desktop Admin Sidebar ─────────────────────────────── */}
+      {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[244px] lg:min-h-screen lg:sticky lg:top-0 shrink-0 px-3.5 py-5 text-on-shell justify-between select-none">
         <div>
-          <div className="flex items-center justify-between gap-2 px-2 mb-5">
-            <Link to="/admin" className="flex items-center gap-2.5 min-w-0">
-              <FlockLineMark light size={26} />
-              <div className="min-w-0">
-                <div className="font-display font-semibold text-base tracking-tight text-on-shell leading-none">
-                  FlockLine
-                </div>
-                <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-peach text-[#5B3212] font-mono text-[9px] font-semibold uppercase tracking-widest leading-none">
-                  <ShieldCheck className="w-2.5 h-2.5" />
-                  <span>Admin</span>
-                </span>
+          <Link to="/" className="flex items-center gap-2.5 px-2 mb-6 min-w-0">
+            <FlockLineMark light size={26} />
+            <div className="min-w-0">
+              <div className="font-display font-semibold text-base tracking-tight text-on-shell leading-none">
+                FlockLine
               </div>
-            </Link>
-          </div>
+              <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded bg-peach text-[#5B3212] font-mono text-[9px] font-semibold uppercase tracking-widest leading-none">
+                <ShieldCheck className="w-2.5 h-2.5" />
+                <span>Admin</span>
+              </span>
+            </div>
+          </Link>
 
           <nav className="space-y-0.5" aria-label="Admin navigation">
             {ADMIN_NAV.map(({ href, label, icon: Icon, exact }) => {
@@ -93,16 +90,6 @@ export function AdminShell({
               );
             })}
           </nav>
-
-          <div className="mt-8 pt-4 border-t border-white/10 px-2">
-            <Link
-              to="/dashboard"
-              className="flex items-center gap-2 px-2.5 py-2 rounded-[9px] text-xs font-medium text-on-shell-muted hover:text-peach hover:bg-white/5 transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Farm App</span>
-            </Link>
-          </div>
         </div>
 
         <div className="pt-4 border-t border-white/10 px-2 flex items-center justify-between gap-2">
@@ -132,9 +119,9 @@ export function AdminShell({
         </div>
       </aside>
 
-      {/* ── Mobile Admin Header ────────────────────────────────────────── */}
+      {/* Mobile Header */}
       <div className="lg:hidden h-[52px] flex items-center justify-between px-4 bg-[#2B1633] text-on-shell sticky top-0 z-30">
-        <Link to="/admin" className="flex items-center gap-2 min-w-0">
+        <Link to="/" className="flex items-center gap-2 min-w-0">
           <FlockLineMark light size={22} />
           <span className="font-display font-semibold text-base">FlockLine</span>
           <span className="px-1.5 py-0.5 rounded bg-peach text-[#5B3212] font-mono text-[9px] font-semibold uppercase tracking-wider">
@@ -169,18 +156,10 @@ export function AdminShell({
               </Link>
             );
           })}
-          <Link
-            to="/dashboard"
-            onClick={() => setMobileMenuOpen(false)}
-            className="flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-sm font-medium text-peach border-t border-white/10 mt-2 pt-3"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Back to Farm App</span>
-          </Link>
         </div>
       )}
 
-      {/* ── Main Inset White Panel ─────────────────────────────────────── */}
+      {/* Main White Inset Panel */}
       <main className="flex-1 bg-surface mx-1.5 mb-1.5 rounded-[16px] lg:m-2 lg:rounded-[20px] flex flex-col min-w-0 min-h-[calc(100vh-4.5rem)] lg:min-h-[calc(100vh-1rem)]">
         <header className="px-4 sm:px-8 py-3 sm:py-4 border-b border-line flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 sticky top-[52px] lg:top-0 bg-surface z-20 rounded-t-[16px] lg:rounded-t-[20px]">
           <div className="min-w-0">
@@ -207,9 +186,9 @@ export function AdminShell({
               </div>
               <h2 className="font-display text-xl font-semibold text-ink">Admin Sign In Required</h2>
               <p className="text-sm text-muted">
-                Sign in with your platform administrator account to access the FlockLine Admin Console.
+                This portal is restricted to platform administrators. Public registration is disabled.
               </p>
-              <Link to="/admin/login" className="inline-block">
+              <Link to="/login" className="inline-block">
                 <PrimaryButton withArrow>Admin Sign in</PrimaryButton>
               </Link>
             </div>
@@ -220,11 +199,9 @@ export function AdminShell({
               </div>
               <h2 className="font-display text-xl font-semibold text-ink">Access Denied (403)</h2>
               <p className="text-sm text-muted">
-                Your account does not have platform administrator permissions. Every admin API is protected server-side.
+                Your account does not have platform administrator permissions.
               </p>
-              <Link to="/dashboard" className="inline-block">
-                <PrimaryButton withArrow>Back to Farm App</PrimaryButton>
-              </Link>
+              <PrimaryButton onClick={logout}>Sign out</PrimaryButton>
             </div>
           ) : (
             <motion.div

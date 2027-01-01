@@ -109,12 +109,12 @@ export default function AdminOverviewPage() {
             {/* Quick Modules */}
             <div className="lg:col-span-5 min-w-0 grid sm:grid-cols-2 gap-3 content-start">
               {[
-                { href: '/admin/organisations', title: 'Organisations', desc: 'Add, view & suspend', icon: Building2 },
-                { href: '/admin/users', title: 'Users & Roles', desc: 'Access & status control', icon: Users },
-                { href: '/admin/devices', title: 'Devices', desc: 'Online status & revoke', icon: Cpu },
-                { href: '/admin/audit', title: 'Audit Log', desc: 'Who changed what & when', icon: History },
-                { href: '/admin/profiles', title: 'Breed Curves', desc: 'Verify standard curves', icon: Warehouse },
-                { href: '/admin/support', title: 'Support', desc: 'Manage farmer tickets', icon: LifeBuoy },
+                { href: '/organisations', title: 'Organisations', desc: 'Add, view & suspend', icon: Building2 },
+                { href: '/users', title: 'Users & Roles', desc: 'Access & status control', icon: Users },
+                { href: '/devices', title: 'Devices', desc: 'Online status & revoke', icon: Cpu },
+                { href: '/audit', title: 'Audit Log', desc: 'Who changed what & when', icon: History },
+                { href: '/profiles', title: 'Breed Curves', desc: 'Verify standard curves', icon: Warehouse },
+                { href: '/support', title: 'Support', desc: 'Manage farmer tickets', icon: LifeBuoy },
               ].map(({ href, title, desc, icon: Icon }) => (
                 <Link
                   key={href}
@@ -136,7 +136,7 @@ export default function AdminOverviewPage() {
             <div className="lg:col-span-7 min-w-0 rounded-[16px] border border-line bg-surface overflow-hidden">
               <div className="px-5 py-3.5 border-b border-line flex items-center justify-between gap-2 bg-page/40">
                 <EyebrowChip>RECENT ACTIVITY</EyebrowChip>
-                <Link to="/admin/audit" className="text-xs font-medium text-shell hover:underline">
+                <Link to="/audit" className="text-xs font-medium text-shell hover:underline">
                   View full audit →
                 </Link>
               </div>
