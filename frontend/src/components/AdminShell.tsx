@@ -209,8 +209,8 @@ export function AdminShell({
               <p className="text-sm text-muted">
                 Sign in with your platform administrator account to access the FlockLine Admin Console.
               </p>
-              <Link to="/login" className="inline-block">
-                <PrimaryButton withArrow>Sign in</PrimaryButton>
+              <Link to="/admin/login" className="inline-block">
+                <PrimaryButton withArrow>Admin Sign in</PrimaryButton>
               </Link>
             </div>
           ) : !isAdmin ? (

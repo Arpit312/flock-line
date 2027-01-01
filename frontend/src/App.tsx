@@ -12,6 +12,7 @@ import ProfilesPage from '@/app/profiles/page';
 import ReportsPage from '@/app/reports/page';
 import SettingsPage from '@/app/settings/page';
 import AdminOverviewPage from '@/app/admin/page';
+import AdminLoginPage from '@/app/admin/login/page';
 import AdminOrganisationsPage from '@/app/admin/organisations/page';
 import AdminUsersPage from '@/app/admin/users/page';
 import AdminDevicesPage from '@/app/admin/devices/page';
@@ -36,6 +37,7 @@ export default function App() {
       <Route path="/settings" element={<SettingsPage />} />
 
       {/* Separate Platform Admin Panel */}
+      <Route path="/admin/login" element={<AdminLoginPage />} />
       <Route path="/admin" element={<AdminOverviewPage />} />
       <Route path="/admin/organisations" element={<AdminOrganisationsPage />} />
       <Route path="/admin/users" element={<AdminUsersPage />} />
