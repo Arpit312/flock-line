@@ -6,11 +6,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Home,
   RotateCcw,
   Search,
   Send,
   Ticket,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -29,6 +31,7 @@ import { apiFetch } from '@/lib/api';
 
 type BotView =
   | { kind: 'home' }
+  | { kind: 'history' }
   | { kind: 'greeting'; query: string }
   | { kind: 'category'; categoryId: SupportCategoryId }
   | { kind: 'issue'; issueId: string; optionId?: string; sourceQuery?: string }
@@ -42,6 +45,44 @@ type BotView =
       nextMatches: SupportIssue[];
       showNext?: boolean;
     };
+
+interface ChatHistoryEntry {
+  id: string;
+  title: string;
+  lines: string[];
+  issueId?: string;
+  ticketId?: string;
+  createdAt: number;
+}
+
+const HISTORY_STORAGE_KEY = 'flockline_support_history_v1';
+const INACTIVITY_CLEAR_MS = 30_000; // 30 seconds
+const HISTORY_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+function pruneHistory(items: ChatHistoryEntry[]): ChatHistoryEntry[] {
+  const cutoff = Date.now() - HISTORY_TTL_MS;
+  return items.filter((item) => item.createdAt >= cutoff).slice(0, 20);
+}
+
+function loadHistory(): ChatHistoryEntry[] {
+  try {
+    const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return pruneHistory(parsed);
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(items: ChatHistoryEntry[]) {
+  try {
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(pruneHistory(items)));
+  } catch {
+    // ignore
+  }
+}
 
 const GREETING_RE =
   /^(hi+|hey+|hlo+|helo+|hello+|hii+|hola|yo+|sup|namaste|namaskar|pranam|salaam|salam|ram\s*ram|good\s*(morning|afternoon|evening|night)|kaise\s*ho|kya\s*haal|हैलो|नमस्ते|नमस्कार|हाय|प्रणाम|हेलो)[\s!.?🙏]*$/i;
@@ -156,12 +197,94 @@ export function SupportBot() {
   const { user, activeFarm } = useAuth();
 
   const [state, setState] = useState<PersistedBotState>(() => loadBotState());
+  const [chatHistory, setChatHistory] = useState<ChatHistoryEntry[]>(() => loadHistory());
+  const [clearedNotice, setClearedNotice] = useState(false);
   const [query, setQuery] = useState('');
   const [showAllTopics, setShowAllTopics] = useState(false);
   const [diag, setDiag] = useState<{ summaryEn: string; summaryHi: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  const archiveTranscript = (lines: string[], issueId?: string) => {
+    if (lines.length === 0) return;
+    const title = lines[lines.length - 1]
+      .replace(/^(Search|Greeting|Category|Issue|Confirmed|Opened|Urgent match for|Resolved):\s*/i, '')
+      .slice(0, 64);
+    const entry: ChatHistoryEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: title || 'Support chat',
+      lines: lines.slice(-20),
+      issueId,
+      createdAt: Date.now(),
+    };
+    setChatHistory((prev) => {
+      const next = pruneHistory([entry, ...prev]);
+      saveHistory(next);
+      return next;
+    });
+  };
+
+  // Persist history & prune expired (> 24h) entries
+  useEffect(() => {
+    saveHistory(chatHistory);
+  }, [chatHistory]);
+
+  // Auto-clean active chat after 30 seconds of inactivity (saves to 24h History)
+  useEffect(() => {
+    if (state.view.kind === 'home' || state.view.kind === 'history') return;
+    const interval = window.setInterval(() => {
+      if (Date.now() - lastActivityRef.current >= INACTIVITY_CLEAR_MS) {
+        const currentIssueId = state.view.kind === 'issue' ? state.view.issueId : undefined;
+        if (state.transcript.length > 0) {
+          archiveTranscript(state.transcript, currentIssueId);
+        }
+        setState((s) => ({
+          ...s,
+          view: { kind: 'home' },
+          history: [],
+          transcript: [],
+        }));
+        setClearedNotice(true);
+        window.setTimeout(() => setClearedNotice(false), 4500);
+      }
+    }, 2000);
+    return () => window.clearInterval(interval);
+  }, [state.view, state.transcript]);
+
+  // Auto-remove history entries when linked ticket is resolved/closed (also prunes > 24h)
+  useEffect(() => {
+    if (!state.open || !user) return;
+    let cancelled = false;
+    apiFetch<{ tickets: Array<{ id: string; status: string; issueId?: string }> }>('/api/v1/support/tickets')
+      .then((res) => {
+        if (cancelled) return;
+        const closedIds = new Set(
+          res.tickets
+            .filter((t) => t.status === 'resolved' || t.status === 'closed')
+            .map((t) => t.id),
+        );
+        const closedIssueIds = new Set(
+          res.tickets
+            .filter((t) => (t.status === 'resolved' || t.status === 'closed') && t.issueId)
+            .map((t) => t.issueId!),
+        );
+        setChatHistory((prev) => {
+          const filtered = pruneHistory(prev).filter((item) => {
+            if (item.ticketId && closedIds.has(item.ticketId)) return false;
+            if (item.issueId && closedIssueIds.has(item.issueId)) return false;
+            return true;
+          });
+          saveHistory(filtered);
+          return filtered;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [state.open, user]);
 
   useEffect(() => {
     try {
@@ -211,6 +334,8 @@ export function SupportBot() {
   }
 
   const pushView = (next: BotView, logLine: string) => {
+    lastActivityRef.current = Date.now();
+    setClearedNotice(false);
     setState((s) => ({
       ...s,
       history: [...s.history.slice(-15), s.view],
@@ -220,6 +345,7 @@ export function SupportBot() {
   };
 
   const goBack = () => {
+    lastActivityRef.current = Date.now();
     setState((s) => {
       const prev = s.history[s.history.length - 1] ?? { kind: 'home' };
       return { ...s, history: s.history.slice(0, -1), view: prev };
@@ -227,11 +353,16 @@ export function SupportBot() {
   };
 
   const goHome = () => {
+    lastActivityRef.current = Date.now();
     setShowAllTopics(false);
     setState((s) => ({ ...s, view: { kind: 'home' }, history: [] }));
   };
 
   const restart = () => {
+    lastActivityRef.current = Date.now();
+    if (state.transcript.length > 0) {
+      archiveTranscript(state.transcript, state.view.kind === 'issue' ? state.view.issueId : undefined);
+    }
     setQuery('');
     setShowAllTopics(false);
     setState((s) => ({ ...s, open: true, view: { kind: 'home' }, history: [], transcript: [] }));
@@ -472,6 +603,25 @@ export function SupportBot() {
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  lastActivityRef.current = Date.now();
+                  setState((s) => ({
+                    ...s,
+                    view: s.view.kind === 'history' ? { kind: 'home' } : { kind: 'history' },
+                  }));
+                }}
+                title={lang === 'hi' ? 'चैट हिस्ट्री (24 घंटे)' : 'Chat history (24h)'}
+                className="relative p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-on-shell cursor-pointer"
+              >
+                <Clock className="w-3.5 h-3.5" />
+                {chatHistory.length > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-peach text-[#3C2046] text-[8px] font-bold flex items-center justify-center">
+                    {chatHistory.length > 9 ? '9+' : chatHistory.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={restart}
                 title={lang === 'hi' ? 'नया चैट' : 'New chat'}
                 className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-on-shell cursor-pointer"
@@ -530,6 +680,113 @@ export function SupportBot() {
 
           {/* Conversational Chat Body */}
           <div ref={bodyRef} className="flex-1 overflow-y-auto px-3.5 py-4 space-y-3.5 scroll-smooth">
+            {clearedNotice && (
+              <div className="rounded-xl border border-line bg-lilac/40 px-3 py-2 text-[11px] text-ink flex items-center justify-between gap-2">
+                <span>
+                  {lang === 'hi'
+                    ? '30 सेकंड निष्क्रिय रहने पर चैट साफ़ हो गई (History में सहेजी गई)।'
+                    : 'Chat cleared after 30s — saved in History.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setState((s) => ({ ...s, view: { kind: 'history' } }))}
+                  className="font-semibold text-shell underline shrink-0 cursor-pointer"
+                >
+                  {lang === 'hi' ? 'देखें' : 'View'}
+                </button>
+              </div>
+            )}
+
+            {/* HISTORY VIEW (24h retention, auto-removed when ticket resolved/closed) */}
+            {state.view.kind === 'history' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-ink">
+                      {lang === 'hi' ? 'पिछली चैट्स (24 घंटे)' : 'Recent History (24h)'}
+                    </div>
+                    <div className="text-[10.5px] text-muted">
+                      {lang === 'hi'
+                        ? 'टिकट बंद होने या 24 घंटे बाद अपने आप हट जाती हैं।'
+                        : 'Auto-removed after 24h or when your ticket closes.'}
+                    </div>
+                  </div>
+                  {chatHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatHistory([]);
+                        saveHistory([]);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-line text-[10px] text-muted hover:text-crit cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{lang === 'hi' ? 'साफ़' : 'Clear'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {chatHistory.length === 0 ? (
+                  <div className="rounded-xl border border-line bg-surface p-4 text-center text-xs text-muted">
+                    {lang === 'hi'
+                      ? 'अभी कोई सहेजी गई चैट नहीं है।'
+                      : 'No saved chats yet.'}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {chatHistory.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-line bg-surface p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-ink truncate">
+                            {item.title}
+                          </span>
+                          <span className="text-[10px] font-mono text-muted shrink-0">
+                            {new Date(item.createdAt).toLocaleTimeString('en-IN', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted space-y-0.5 max-h-20 overflow-hidden">
+                          {item.lines.slice(-3).map((line, i) => (
+                            <div key={i} className="truncate">• {line}</div>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2 pt-1">
+                          {item.issueId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                pushView(
+                                  { kind: 'issue', issueId: item.issueId! },
+                                  `Reopened from history: ${item.title}`,
+                                )
+                              }
+                              className="text-[10.5px] font-semibold text-shell hover:underline cursor-pointer"
+                            >
+                              {lang === 'hi' ? 'दोबारा खोलें' : 'Open again'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChatHistory((prev) => prev.filter((x) => x.id !== item.id))
+                            }
+                            className="text-[10.5px] text-muted hover:text-crit cursor-pointer"
+                          >
+                            {lang === 'hi' ? 'हटाएँ' : 'Remove'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* HOME: Greeting Bubble + Compact Mini-Menu Chips */}
             {state.view.kind === 'home' && (
               <div className="space-y-3">
@@ -1041,7 +1298,10 @@ export function SupportBot() {
               <input
                 ref={inputRef}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  lastActivityRef.current = Date.now();
+                  setQuery(e.target.value);
+                }}
                 placeholder={
                   lang === 'hi'
                     ? 'अपना सवाल लिखें (EN / हिंदी / Hinglish)…'
