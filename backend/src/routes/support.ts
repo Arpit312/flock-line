@@ -2,16 +2,22 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import express, { type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import { z } from 'zod';
 import {
   AdminTicketPatchSchema,
   AdminTicketReplySchema,
   CreateCustomerTicketSchema,
   CreateGuestTicketSchema,
+  createSupportMatcher,
   CustomerReplySchema,
   getIssueById,
+  normalizeQuery,
+  redactPii,
+  type SupportMatcher,
 } from '@poultry/shared';
 import { ApiError } from '../lib/errors.js';
 import {
+  AlertModel,
   BatchModel,
   DeviceModel,
   FarmModel,
@@ -20,6 +26,7 @@ import {
   SupportAuditModel,
   SupportMessageModel,
   SupportTicketModel,
+  UnmatchedSupportQueryModel,
   UserModel,
 } from '../models/index.js';
 import {
@@ -76,6 +83,74 @@ const supportUploadLimiter = rateLimit({
     },
   },
 });
+
+const supportMatchLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+});
+
+const unmatchedLogLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+});
+
+const MatchRequestSchema = z
+  .object({
+    query: z.string().trim().min(1).max(300),
+    pageUrl: z.string().max(200).optional(),
+  })
+  .strict();
+
+const UnmatchedQuerySchema = z
+  .object({
+    query: z.string().trim().min(2).max(400),
+    language: z.enum(['en', 'hi']).default('en'),
+    pageUrl: z.string().max(200).optional(),
+    topIssueId: z.string().max(80).optional(),
+    reason: z.enum(['unmatched', 'unsolved']).default('unmatched'),
+  })
+  .strict();
+
+const AdminUnmatchedPatchSchema = z
+  .object({
+    action: z.enum(['approve', 'dismiss']),
+    assignedIssueId: z.string().max(80).optional(),
+    approvedPhrase: z.string().trim().min(2).max(200).optional(),
+  })
+  .strict();
+
+let cachedMatcher: SupportMatcher | null = null;
+let cachedAt = 0;
+const MATCHER_CACHE_TTL_MS = 60_000;
+
+async function getMatcherWithApprovedPhrases(): Promise<SupportMatcher> {
+  const now = Date.now();
+  if (cachedMatcher && now - cachedAt < MATCHER_CACHE_TTL_MS) {
+    return cachedMatcher;
+  }
+  const approved = await UnmatchedSupportQueryModel.find({
+    status: 'approved',
+    assignedIssueId: { $ne: '' },
+    approvedPhrase: { $ne: '' },
+  })
+    .select('approvedPhrase assignedIssueId')
+    .limit(500)
+    .lean<any[]>();
+  cachedMatcher = createSupportMatcher(
+    approved.map((a) => ({ phrase: a.approvedPhrase, issueId: a.assignedIssueId })),
+  );
+  cachedAt = now;
+  return cachedMatcher;
+}
+
+function invalidateMatcherCache() {
+  cachedMatcher = null;
+  cachedAt = 0;
+}
 
 function formatTicket(t: any, includeInternal = false) {
   return {
@@ -134,6 +209,84 @@ export function registerSupportRoutes(
   },
 ) {
   const { requireAuth, requirePlatformAdmin, adminLimiter } = deps;
+
+  // ── 0. Hybrid Matching Engine (public or signed-in context boost) ─────────
+  app.post('/api/v1/support/match', supportMatchLimiter, async (req: Request) => {
+    const body = MatchRequestSchema.parse(req.body ?? {});
+    const matcher = await getMatcherWithApprovedPhrases();
+
+    let context: {
+      pageUrl?: string;
+      shedCount?: number;
+      deviceCount?: number;
+      openAlertCount?: number;
+    } = { pageUrl: body.pageUrl };
+
+    // Optional real user context boost (never fails for guests)
+    try {
+      const ctx = await requireAuth(req);
+      const memberships = await MembershipModel.find({ userId: ctx.userId, status: 'active' })
+        .select('farmId')
+        .lean<any[]>();
+      const farmIds = memberships.map((m) => m.farmId);
+      if (farmIds.length > 0) {
+        const [shedCount, deviceCount, openAlertCount] = await Promise.all([
+          ShedModel.countDocuments({ farmId: { $in: farmIds }, archivedAt: null }),
+          DeviceModel.countDocuments({ farmId: { $in: farmIds }, status: { $ne: 'revoked' } }),
+          AlertModel.countDocuments({ farmId: { $in: farmIds }, status: { $in: ['triggered', 'open'] } }),
+        ]);
+        context = { ...context, shedCount, deviceCount, openAlertCount };
+      } else {
+        context = { ...context, shedCount: 0, deviceCount: 0, openAlertCount: 0 };
+      }
+    } catch {
+      // guest user — no auth context boost
+    }
+
+    const res = matcher.match(body.query, context);
+    // Return decision tier and issues ONLY — never expose percentages/scores to users
+    return {
+      tier: res.tier,
+      primary: res.primary,
+      topMatches: res.topMatches,
+      nextMatches: res.nextMatches,
+      showCategories: res.showCategories,
+      offerTicket: res.offerTicket,
+      latencyMs: res.latencyMs,
+    };
+  });
+
+  // ── 0b. Redacted Unmatched / Unsolved Query Logging ───────────────────────
+  app.post('/api/v1/support/unmatched', unmatchedLogLimiter, async (req: Request, reply: Response) => {
+    const body = UnmatchedQuerySchema.parse(req.body ?? {});
+    const redacted = redactPii(body.query);
+    const norm = normalizeQuery(redacted);
+    if (!redacted || !norm) {
+      return reply.status(204).send();
+    }
+
+    const existing = await UnmatchedSupportQueryModel.findOne({
+      normalizedQuery: norm,
+      status: 'pending',
+    });
+    if (existing) {
+      existing.occurrences += 1;
+      existing.lastSeenAt = new Date();
+      await existing.save();
+      return reply.status(200).send({ saved: true, id: String(existing._id) });
+    }
+
+    const doc = await UnmatchedSupportQueryModel.create({
+      redactedQuery: redacted,
+      normalizedQuery: norm,
+      language: body.language,
+      pageUrl: body.pageUrl ?? '',
+      topIssueId: body.topIssueId ?? '',
+      reason: body.reason,
+      status: 'pending',
+    });
+    return reply.status(201).send({ saved: true, id: String(doc._id) });
+  });
 
   // ── 1. Real Signed-in Diagnostics (only for farms user may access) ────────
   app.get('/api/v1/support/diagnostics', async (req: Request) => {
@@ -686,5 +839,70 @@ export function registerSupportRoutes(
         createdAt: message.createdAt,
       },
     });
+  });
+
+  // ── Admin-only Unmatched Queries Review & Approval ────────────────────────
+  app.get('/api/v1/admin/support/unmatched', adminLimiter, async (req: Request) => {
+    await requirePlatformAdmin(req);
+    const status = String((req.query as any)?.status || 'pending');
+    const filter: Record<string, any> = {};
+    if (['pending', 'approved', 'dismissed'].includes(status)) {
+      filter.status = status;
+    }
+    const items = await UnmatchedSupportQueryModel.find(filter)
+      .sort({ occurrences: -1, lastSeenAt: -1 })
+      .limit(200)
+      .lean<any[]>();
+    return {
+      items: items.map((i) => ({
+        id: String(i._id),
+        redactedQuery: i.redactedQuery,
+        normalizedQuery: i.normalizedQuery,
+        language: i.language,
+        pageUrl: i.pageUrl,
+        topIssueId: i.topIssueId,
+        reason: i.reason,
+        status: i.status,
+        assignedIssueId: i.assignedIssueId,
+        approvedPhrase: i.approvedPhrase,
+        occurrences: i.occurrences,
+        lastSeenAt: i.lastSeenAt,
+        createdAt: i.createdAt,
+      })),
+    };
+  });
+
+  app.patch('/api/v1/admin/support/unmatched/:id', adminLimiter, async (req: Request) => {
+    const { userId } = await requirePlatformAdmin(req);
+    const { id } = req.params as { id: string };
+    assertObjectId(id, 'unmatchedQueryId');
+    const body = AdminUnmatchedPatchSchema.parse(req.body ?? {});
+
+    const doc = await UnmatchedSupportQueryModel.findById(id);
+    if (!doc) throw new ApiError(404, 'NOT_FOUND', 'Unmatched query not found.', 'क्वेरी नहीं मिली।');
+
+    if (body.action === 'approve') {
+      if (!body.assignedIssueId || !getIssueById(body.assignedIssueId)) {
+        throw new ApiError(400, 'INVALID_ISSUE', 'Valid issue ID required to approve.', 'मान्य समस्या ID चुनें।');
+      }
+      doc.status = 'approved';
+      doc.assignedIssueId = body.assignedIssueId;
+      doc.approvedPhrase = redactPii(body.approvedPhrase || doc.redactedQuery);
+    } else {
+      doc.status = 'dismissed';
+    }
+    doc.reviewedByUserId = userId;
+    doc.reviewedAt = new Date();
+    await doc.save();
+
+    invalidateMatcherCache();
+    return {
+      item: {
+        id: String(doc._id),
+        status: doc.status,
+        assignedIssueId: doc.assignedIssueId,
+        approvedPhrase: doc.approvedPhrase,
+      },
+    };
   });
 }

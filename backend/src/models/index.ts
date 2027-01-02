@@ -464,9 +464,29 @@ const supportAuditSchema = new Schema(
   { timestamps: { createdAt: true, updatedAt: false }, strict: true },
 );
 
+const unmatchedSupportQuerySchema = new Schema(
+  {
+    redactedQuery: { type: String, required: true, trim: true, maxlength: 400 },
+    normalizedQuery: { type: String, required: true, trim: true, index: true },
+    language: { type: String, enum: ['en', 'hi'], default: 'en' },
+    pageUrl: { type: String, default: '' },
+    topIssueId: { type: String, default: '' },
+    reason: { type: String, enum: ['unmatched', 'unsolved'], default: 'unmatched' },
+    status: { type: String, enum: ['pending', 'approved', 'dismissed'], default: 'pending', index: true },
+    assignedIssueId: { type: String, default: '' },
+    approvedPhrase: { type: String, default: '' },
+    reviewedByUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    reviewedAt: { type: Date, default: null },
+    occurrences: { type: Number, default: 1 },
+    lastSeenAt: { type: Date, default: Date.now, index: true },
+  },
+  { timestamps: true, strict: true },
+);
+
 export const AlertModel: AnyModel = getModel('Alert', alertSchema);
 export const ControlActionModel: AnyModel = getModel('ControlAction', controlActionSchema);
 export const OrganisationModel: AnyModel = getModel('Organisation', organisationSchema);
 export const SupportTicketModel: AnyModel = getModel('SupportTicket', supportTicketSchema);
 export const SupportMessageModel: AnyModel = getModel('SupportMessage', supportMessageSchema);
 export const SupportAuditModel: AnyModel = getModel('SupportAudit', supportAuditSchema);
+export const UnmatchedSupportQueryModel: AnyModel = getModel('UnmatchedSupportQuery', unmatchedSupportQuerySchema);

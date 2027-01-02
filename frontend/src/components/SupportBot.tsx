@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import {
   getContextCategoryForPath,
+  getDefaultSupportMatcher,
   getIssueById,
   getIssuesByCategory,
-  searchSupportKb,
   SUPPORT_CATEGORIES,
+  type MatchDecisionTier,
   type SupportCategoryId,
   type SupportIssue,
 } from '@poultry/shared';
@@ -28,9 +29,18 @@ import { apiFetch } from '@/lib/api';
 type BotView =
   | { kind: 'home' }
   | { kind: 'category'; categoryId: SupportCategoryId }
-  | { kind: 'issue'; issueId: string; optionId?: string }
+  | { kind: 'issue'; issueId: string; optionId?: string; sourceQuery?: string }
   | { kind: 'solved' }
-  | { kind: 'search'; query: string; results: SupportIssue[] };
+  | {
+      kind: 'search';
+      query: string;
+      tier: MatchDecisionTier;
+      primary: SupportIssue | null;
+      results: SupportIssue[];
+      nextMatches: SupportIssue[];
+      showNext?: boolean;
+      loading?: boolean;
+    };
 
 interface PersistedBotState {
   open: boolean;
@@ -132,13 +142,18 @@ export function SupportBot() {
     setState({ open: true, view: { kind: 'home' }, history: [], transcript: [] });
   };
 
-  const openTicketWithContext = (issue?: SupportIssue) => {
+  const openTicketWithContext = (issue?: SupportIssue, extraQuery?: string, candidateTitles?: string[]) => {
+    const transcriptExtras: string[] = [];
+    if (extraQuery) transcriptExtras.push(`Query: "${extraQuery}"`);
+    if (candidateTitles && candidateTitles.length > 0) {
+      transcriptExtras.push(`Matches shown: ${candidateTitles.join(' | ')}`);
+    }
     const payload = {
       category: issue?.category ?? contextCat ?? 'other',
       issueId: issue?.id ?? '',
       priority: issue?.priority ?? 'normal',
-      subject: issue ? issue.title[lang] : '',
-      botTranscript: state.transcript,
+      subject: issue ? issue.title[lang] : extraQuery ? extraQuery.slice(0, 120) : '',
+      botTranscript: [...state.transcript, ...transcriptExtras].slice(-35),
       context: {
         pageUrl: window.location.pathname,
         browser: navigator.userAgent.slice(0, 180),
@@ -155,13 +170,75 @@ export function SupportBot() {
     navigate('/support?tab=new');
   };
 
-  const handleSearch = (e: React.FormEvent) => {
+  const logUnmatched = (qText: string, reason: 'unmatched' | 'unsolved', topIssueId?: string) => {
+    apiFetch('/api/v1/support/unmatched', {
+      method: 'POST',
+      body: JSON.stringify({
+        query: qText.slice(0, 400),
+        language: lang,
+        pageUrl: window.location.pathname,
+        topIssueId: topIssueId || undefined,
+        reason,
+      }),
+    }).catch(() => {});
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = query.trim();
     if (!q) return;
-    const results = searchSupportKb(q, 3);
-    pushView({ kind: 'search', query: q, results }, `Search: "${q}" (${results.length} matches)`);
     setQuery('');
+
+    // Instant local fallback result while calling server matcher with approved phrases + diagnostics
+    let matched: {
+      tier: MatchDecisionTier;
+      primary: SupportIssue | null;
+      topMatches: SupportIssue[];
+      nextMatches: SupportIssue[];
+    };
+    try {
+      matched = await apiFetch<{
+        tier: MatchDecisionTier;
+        primary: SupportIssue | null;
+        topMatches: SupportIssue[];
+        nextMatches: SupportIssue[];
+      }>('/api/v1/support/match', {
+        method: 'POST',
+        body: JSON.stringify({ query: q, pageUrl: window.location.pathname }),
+      });
+    } catch {
+      const local = getDefaultSupportMatcher().match(q, { pageUrl: window.location.pathname });
+      matched = {
+        tier: local.tier,
+        primary: local.primary,
+        topMatches: local.topMatches,
+        nextMatches: local.nextMatches,
+      };
+    }
+
+    if (matched.tier === 'low') {
+      logUnmatched(q, 'unmatched', matched.nextMatches[0]?.id);
+    }
+
+    if (matched.tier === 'urgent' && matched.primary) {
+      pushView(
+        { kind: 'issue', issueId: matched.primary.id, sourceQuery: q },
+        `Urgent match for "${q}": ${matched.primary.title.en}`,
+      );
+      return;
+    }
+
+    pushView(
+      {
+        kind: 'search',
+        query: q,
+        tier: matched.tier,
+        primary: matched.primary,
+        results: matched.topMatches,
+        nextMatches: matched.nextMatches,
+      },
+      `Search: "${q}" (${matched.tier}, ${matched.topMatches.length} shown)`,
+    );
   };
 
   // Order categories with current-page context category right at the top (after urgent)
@@ -353,37 +430,138 @@ export function SupportBot() {
               </div>
             )}
 
-            {state.view.kind === 'search' && (
-              <div className="space-y-2.5">
-                <div className="text-xs text-muted">
-                  {lang === 'hi' ? `"${state.view.query}" के परिणाम:` : `Matches for "${state.view.query}":`}
-                </div>
-                {state.view.results.length === 0 ? (
-                  <div className="rounded-[12px] border border-line bg-page/50 p-4 text-xs text-muted space-y-2">
-                    <p>{lang === 'hi' ? 'सीधा उत्तर नहीं मिला। श्रेणी चुनें या टिकट दर्ज करें।' : 'No direct match found. Pick a category or raise a ticket.'}</p>
-                    <button
-                      type="button"
-                      onClick={() => openTicketWithContext()}
-                      className="px-3 py-1.5 rounded bg-primary text-on-shell text-xs font-medium cursor-pointer"
-                    >
-                      {lang === 'hi' ? 'टिकट दर्ज करें' : 'Talk to support'}
-                    </button>
+            {state.view.kind === 'search' && (() => {
+              const sv = state.view;
+              const candidates = sv.showNext ? sv.nextMatches : sv.results;
+              return (
+                <div className="space-y-2.5">
+                  <div className="text-xs text-muted">
+                    {lang === 'hi' ? `"${sv.query}" के लिए सुझाव:` : `Suggestions for "${sv.query}":`}
                   </div>
-                ) : (
-                  state.view.results.map((issue) => (
-                    <button
-                      key={issue.id}
-                      type="button"
-                      onClick={() => pushView({ kind: 'issue', issueId: issue.id }, `Opened: ${issue.title.en}`)}
-                      className="w-full text-left px-3 py-3 rounded-[10px] border border-line bg-surface hover:bg-page/60 cursor-pointer"
-                    >
-                      <div className="text-sm font-medium text-ink">{issue.title[lang]}</div>
-                      <div className="text-xs text-muted mt-0.5">{issue.symptoms[lang]}</div>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
+
+                  {/* HIGH confidence single match confirmation ("Is this your problem?") */}
+                  {!sv.showNext && sv.tier === 'high' && sv.primary && (
+                    <div className="rounded-[12px] border border-shell/35 bg-peach/20 p-3.5 space-y-2.5">
+                      <div className="text-[11px] font-mono uppercase tracking-wider text-shell font-semibold">
+                        {lang === 'hi' ? 'क्या यह आपकी समस्या है?' : 'Is this your problem?'}
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold text-ink">{sv.primary.title[lang]}</div>
+                        <div className="text-xs text-muted mt-0.5">{sv.primary.symptoms[lang]}</div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            pushView(
+                              { kind: 'issue', issueId: sv.primary!.id, sourceQuery: sv.query },
+                              `Confirmed: ${sv.primary!.title.en}`,
+                            )
+                          }
+                          className="py-2 rounded-[9px] bg-primary text-on-shell text-xs font-semibold cursor-pointer"
+                        >
+                          {lang === 'hi' ? 'हाँ, यही है' : 'Yes, open steps'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (sv.nextMatches.length > 0) {
+                              setState((s) => ({
+                                ...s,
+                                view: sv.kind === 'search' ? { ...sv, showNext: true } : s.view,
+                              }));
+                            } else {
+                              logUnmatched(sv.query, 'unsolved', sv.primary?.id);
+                              openTicketWithContext(undefined, sv.query, [sv.primary!.title.en]);
+                            }
+                          }}
+                          className="py-2 rounded-[9px] border border-line bg-surface text-xs font-medium text-ink cursor-pointer"
+                        >
+                          {lang === 'hi' ? 'नहीं, कुछ और' : 'No, show others'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* MEDIUM / Next-best matches */}
+                  {(sv.tier === 'medium' || sv.showNext) && candidates.length > 0 && (
+                    <div className="space-y-2">
+                      {sv.showNext && (
+                        <div className="text-[11px] font-medium text-muted">
+                          {lang === 'hi' ? 'अन्य संभावित समस्याएँ:' : 'Next best matches:'}
+                        </div>
+                      )}
+                      {candidates.map((issue) => (
+                        <button
+                          key={issue.id}
+                          type="button"
+                          onClick={() =>
+                            pushView(
+                              { kind: 'issue', issueId: issue.id, sourceQuery: sv.query },
+                              `Opened: ${issue.title.en}`,
+                            )
+                          }
+                          className="w-full text-left px-3 py-3 rounded-[10px] border border-line bg-surface hover:bg-page/60 cursor-pointer"
+                        >
+                          <div className="text-sm font-medium text-ink">{issue.title[lang]}</div>
+                          <div className="text-xs text-muted mt-0.5">{issue.symptoms[lang]}</div>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          logUnmatched(sv.query, 'unsolved', sv.primary?.id);
+                          openTicketWithContext(
+                            undefined,
+                            sv.query,
+                            [...sv.results, ...sv.nextMatches].map((x) => x.title.en),
+                          );
+                        }}
+                        className="w-full px-3 py-2.5 rounded-[10px] border border-dashed border-shell/40 text-xs font-medium text-shell hover:bg-lilac/30 cursor-pointer"
+                      >
+                        {lang === 'hi'
+                          ? 'इनमें से कोई नहीं — टिकट दर्ज करें'
+                          : 'None of these — Raise a ticket'}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* LOW confidence / Out-of-scope fallback: categories + Raise ticket */}
+                  {(sv.tier === 'low' || (sv.showNext && candidates.length === 0)) && (
+                    <div className="space-y-3">
+                      <div className="rounded-[12px] border border-line bg-page/50 p-3.5 text-xs text-muted space-y-2">
+                        <p>
+                          {lang === 'hi'
+                            ? 'इसका सीधा उत्तर नहीं मिला। नीचे से श्रेणी चुनें या टिकट दर्ज करें।'
+                            : 'We could not find a confident match. Pick a category below or raise a ticket.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => openTicketWithContext(undefined, sv.query)}
+                          className="px-3 py-1.5 rounded bg-primary text-on-shell text-xs font-medium cursor-pointer"
+                        >
+                          {lang === 'hi' ? 'टिकट दर्ज करें' : 'Raise a ticket'}
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {orderedCategories.slice(0, 6).map((cat) => (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() =>
+                              pushView({ kind: 'category', categoryId: cat.id }, `Category: ${cat.title.en}`)
+                            }
+                            className="text-left px-3 py-2 rounded-[9px] border border-line bg-surface hover:bg-page/60 text-xs text-ink cursor-pointer"
+                          >
+                            {cat.title[lang]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {state.view.kind === 'issue' && currentIssue && (
               <div className="space-y-3">
