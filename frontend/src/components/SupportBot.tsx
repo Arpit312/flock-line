@@ -197,6 +197,11 @@ export function SupportBot() {
 
   const contextCat = getContextCategoryForPath(pathname);
 
+  // Show floating chatbot only on /onboarding (hidden on landing page and other routes)
+  if (!pathname.startsWith('/onboarding')) {
+    return null;
+  }
+
   const pushView = (next: BotView, logLine: string) => {
     setState((s) => ({
       ...s,
@@ -413,15 +418,21 @@ export function SupportBot() {
         </button>
       )}
 
-      {/* ── Clean Chat Window (Floating on desktop, full-sheet on mobile) ── */}
+      {/* ── Clean Chat Window (Click outside to close, mobile dvh-safe fit) ── */}
       {state.open && (
-        <div
-          role="dialog"
-          aria-label={lang === 'hi' ? 'FlockLine असिस्टेंट' : 'FlockLine Assistant'}
-          className="fixed inset-0 sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[390px] sm:h-[600px] sm:max-h-[calc(100vh-2.5rem)] z-50 bg-[#FAF9F7] sm:rounded-[22px] border border-line shadow-2xl flex flex-col overflow-hidden"
-        >
-          {/* Compact Chat Header */}
-          <div className="bg-shell text-on-shell px-4 py-3 flex items-center justify-between gap-2 shrink-0">
+        <>
+          <div
+            aria-hidden="true"
+            onClick={() => setState((s) => ({ ...s, open: false }))}
+            className="fixed inset-0 z-40 bg-black/15 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none"
+          />
+          <div
+            role="dialog"
+            aria-label={lang === 'hi' ? 'FlockLine असिस्टेंट' : 'FlockLine Assistant'}
+            className="fixed inset-0 sm:inset-auto sm:bottom-5 sm:right-5 w-full h-[100dvh] sm:w-[390px] sm:h-[600px] sm:max-h-[calc(100dvh-2.5rem)] z-50 bg-[#FAF9F7] sm:rounded-[22px] border-0 sm:border border-line shadow-2xl flex flex-col overflow-hidden overflow-x-hidden max-w-full"
+          >
+            {/* Compact Chat Header */}
+            <div className="bg-shell text-on-shell px-3.5 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between gap-2 shrink-0 min-w-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="relative">
                 <BotAvatar size="md" />
@@ -911,12 +922,12 @@ export function SupportBot() {
             )}
           </div>
 
-          {/* Sleek Pill Composer */}
+          {/* Sleek Pill Composer (safe-area aware, 16px on mobile to prevent iOS zoom) */}
           <form
             onSubmit={handleSearch}
-            className="p-3 border-t border-line bg-surface flex items-center gap-2 shrink-0"
+            className="px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-line bg-surface flex items-center gap-2 shrink-0 min-w-0"
           >
-            <div className="relative flex-1">
+            <div className="relative flex-1 min-w-0">
               <Search className="w-3.5 h-3.5 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 ref={inputRef}
@@ -927,7 +938,7 @@ export function SupportBot() {
                     ? 'अपना सवाल लिखें (EN / हिंदी / Hinglish)…'
                     : 'Ask anything (EN / हिंदी / Hinglish)…'
                 }
-                className="w-full pl-9 pr-3.5 py-2.5 rounded-full border border-line bg-page/60 text-xs text-ink outline-none focus:border-shell transition-colors"
+                className="w-full pl-9 pr-3.5 py-2.5 rounded-full border border-line bg-page/60 text-sm sm:text-xs text-ink outline-none focus:border-shell transition-colors"
               />
             </div>
             <button
@@ -939,6 +950,7 @@ export function SupportBot() {
             </button>
           </form>
         </div>
+        </>
       )}
     </>
   );
