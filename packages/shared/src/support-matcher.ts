@@ -580,9 +580,9 @@ export function createSupportMatcher(
         const cosNorm = maxCos > 0 ? Math.min(1, r.cosine / maxCos) : 0;
         // Require real semantic coverage or strong char-ngram similarity so 1-word OOS hits stay low
         const strongEnough =
-          r.cosine >= 0.14 ||
+          r.cosine >= 0.16 ||
           r.matchedWords >= 2 ||
-          (qWords.length <= 2 && r.matchedWords >= 1 && r.cosine >= 0.06);
+          (qWords.length === 1 && r.matchedWords === 1 && r.cosine >= 0.06);
         const rawStrength = strongEnough
           ? Math.min(1, Math.max(r.cosine * 4.2, Math.min(1, r.bm25 / 2.2) * (0.45 + 0.55 * r.coverage)))
           : Math.min(0.32, r.cosine * 2.5);

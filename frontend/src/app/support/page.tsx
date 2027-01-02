@@ -14,8 +14,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  getDefaultSupportMatcher,
   getIssuesByCategory,
-  searchSupportKb,
   SUPPORT_CATEGORIES,
   type SupportCategoryId,
   type SupportPriority,
@@ -274,7 +274,14 @@ export default function SupportPage() {
     setMsg(null);
   };
 
-  const kbMatches = kbSearch.trim() ? searchSupportKb(kbSearch, 10) : null;
+  const kbResult = kbSearch.trim()
+    ? getDefaultSupportMatcher().match(kbSearch.trim())
+    : null;
+  const kbMatches = kbResult
+    ? kbResult.tier === 'low'
+      ? []
+      : kbResult.ranked.slice(0, 6).filter((x) => x.score >= 0.2).map((x) => x.issue)
+    : null;
   const tickets = ticketsQuery.data?.tickets ?? [];
 
   const innerContent = (

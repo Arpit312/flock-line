@@ -74,6 +74,13 @@ export function SupportBot() {
   const [query, setQuery] = useState('');
   const [diag, setDiag] = useState<{ summaryEn: string; summaryHi: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const searchSeqRef = useRef(0);
+
+  // Smoothly scroll bot panel to top on view change so replies are immediately visible
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [state.view.kind, state.open]);
 
   useEffect(() => {
     try {
@@ -183,47 +190,20 @@ export function SupportBot() {
     }).catch(() => {});
   };
 
-  const handleSearch = async (e: React.FormEvent) => {
+  const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const q = query.trim();
     if (!q) return;
     setQuery('');
+    const seq = ++searchSeqRef.current;
 
-    // Instant local fallback result while calling server matcher with approved phrases + diagnostics
-    let matched: {
-      tier: MatchDecisionTier;
-      primary: SupportIssue | null;
-      topMatches: SupportIssue[];
-      nextMatches: SupportIssue[];
-    };
-    try {
-      matched = await apiFetch<{
-        tier: MatchDecisionTier;
-        primary: SupportIssue | null;
-        topMatches: SupportIssue[];
-        nextMatches: SupportIssue[];
-      }>('/api/v1/support/match', {
-        method: 'POST',
-        body: JSON.stringify({ query: q, pageUrl: window.location.pathname }),
-      });
-    } catch {
-      const local = getDefaultSupportMatcher().match(q, { pageUrl: window.location.pathname });
-      matched = {
-        tier: local.tier,
-        primary: local.primary,
-        topMatches: local.topMatches,
-        nextMatches: local.nextMatches,
-      };
-    }
+    // 1. Instant local hybrid match (< 1 ms) — zero lag, never blocks on network
+    const local = getDefaultSupportMatcher().match(q, { pageUrl: window.location.pathname });
 
-    if (matched.tier === 'low') {
-      logUnmatched(q, 'unmatched', matched.nextMatches[0]?.id);
-    }
-
-    if (matched.tier === 'urgent' && matched.primary) {
+    if (local.tier === 'urgent' && local.primary) {
       pushView(
-        { kind: 'issue', issueId: matched.primary.id, sourceQuery: q },
-        `Urgent match for "${q}": ${matched.primary.title.en}`,
+        { kind: 'issue', issueId: local.primary.id, sourceQuery: q },
+        `Urgent match for "${q}": ${local.primary.title.en}`,
       );
       return;
     }
@@ -232,13 +212,65 @@ export function SupportBot() {
       {
         kind: 'search',
         query: q,
-        tier: matched.tier,
-        primary: matched.primary,
-        results: matched.topMatches,
-        nextMatches: matched.nextMatches,
+        tier: local.tier,
+        primary: local.primary,
+        results: local.topMatches,
+        nextMatches: local.nextMatches,
       },
-      `Search: "${q}" (${matched.tier}, ${matched.topMatches.length} shown)`,
+      `Search: "${q}" (${local.tier}, ${local.topMatches.length} shown)`,
     );
+
+    // 2. Background refinement from server (includes admin-approved phrases + real farm context)
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    apiFetch<{
+      tier: MatchDecisionTier;
+      primary: SupportIssue | null;
+      topMatches: SupportIssue[];
+      nextMatches: SupportIssue[];
+    }>('/api/v1/support/match', {
+      method: 'POST',
+      body: JSON.stringify({ query: q, pageUrl: window.location.pathname }),
+      signal: controller.signal,
+    })
+      .then((serverMatch) => {
+        window.clearTimeout(timer);
+        if (searchSeqRef.current !== seq) return;
+        const changed =
+          serverMatch.tier !== local.tier ||
+          serverMatch.primary?.id !== local.primary?.id;
+        if (changed) {
+          if (serverMatch.tier === 'urgent' && serverMatch.primary) {
+            setState((s) => ({
+              ...s,
+              view: { kind: 'issue', issueId: serverMatch.primary!.id, sourceQuery: q },
+            }));
+            return;
+          }
+          setState((s) => {
+            if (s.view.kind !== 'search' || s.view.query !== q) return s;
+            return {
+              ...s,
+              view: {
+                ...s.view,
+                tier: serverMatch.tier,
+                primary: serverMatch.primary,
+                results: serverMatch.topMatches,
+                nextMatches: serverMatch.nextMatches,
+              },
+            };
+          });
+        }
+        if (serverMatch.tier === 'low') {
+          logUnmatched(q, 'unmatched', serverMatch.nextMatches[0]?.id);
+        }
+      })
+      .catch(() => {
+        window.clearTimeout(timer);
+        if (local.tier === 'low' && searchSeqRef.current === seq) {
+          logUnmatched(q, 'unmatched', local.nextMatches[0]?.id);
+        }
+      });
   };
 
   // Order categories with current-page context category right at the top (after urgent)
@@ -354,7 +386,7 @@ export function SupportBot() {
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          <div ref={bodyRef} className="flex-1 overflow-y-auto p-4 space-y-3 scroll-smooth">
             {/* Live diagnostics banner for signed-in users */}
             {diag && state.view.kind === 'home' && (
               <div className="rounded-[12px] border border-line bg-lilac/40 p-3 text-xs text-ink">
