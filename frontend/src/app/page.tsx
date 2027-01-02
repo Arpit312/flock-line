@@ -59,9 +59,6 @@ export default function LandingPage() {
             <Link to="/reports" className="hover:text-ink transition-colors">
               {t('navReports')}
             </Link>
-            <Link to="/support" className="hover:text-ink transition-colors">
-              Support
-            </Link>
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3">

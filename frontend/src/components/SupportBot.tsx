@@ -3,13 +3,15 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bot,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Home,
-  LifeBuoy,
-  MessageSquare,
   RotateCcw,
   Search,
   Send,
+  Ticket,
   X,
 } from 'lucide-react';
 import {
@@ -39,29 +41,60 @@ type BotView =
       results: SupportIssue[];
       nextMatches: SupportIssue[];
       showNext?: boolean;
-      loading?: boolean;
     };
 
 interface PersistedBotState {
   open: boolean;
+  docked: boolean;
   view: BotView;
   history: BotView[];
   transcript: string[];
 }
 
-const STORAGE_KEY = 'flockline_support_bot_v1';
+const STORAGE_KEY = 'flockline_support_bot_v2';
 
 function loadBotState(): PersistedBotState {
   try {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as PersistedBotState;
-      if (parsed && parsed.view && Array.isArray(parsed.transcript)) return parsed;
+      if (parsed && parsed.view && Array.isArray(parsed.transcript)) {
+        return {
+          open: Boolean(parsed.open),
+          docked: Boolean(parsed.docked),
+          view: parsed.view,
+          history: Array.isArray(parsed.history) ? parsed.history : [],
+          transcript: parsed.transcript,
+        };
+      }
     }
   } catch {
     // ignore
   }
-  return { open: false, view: { kind: 'home' }, history: [], transcript: [] };
+  return { open: false, docked: false, view: { kind: 'home' }, history: [], transcript: [] };
+}
+
+/** Clean custom bot mark badge used in floating launcher, header & chat bubbles */
+function BotAvatar({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
+  const cls =
+    size === 'sm'
+      ? 'w-7 h-7'
+      : size === 'lg'
+        ? 'w-11 h-11'
+        : 'w-8 h-8';
+  const iconCls =
+    size === 'sm'
+      ? 'w-3.5 h-3.5'
+      : size === 'lg'
+        ? 'w-5 h-5'
+        : 'w-4 h-4';
+  return (
+    <div
+      className={`${cls} rounded-full bg-gradient-to-br from-peach to-[#F7BA82] text-[#3C2046] flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/25`}
+    >
+      <Bot className={iconCls} strokeWidth={2.2} />
+    </div>
+  );
 }
 
 export function SupportBot() {
@@ -72,15 +105,11 @@ export function SupportBot() {
 
   const [state, setState] = useState<PersistedBotState>(() => loadBotState());
   const [query, setQuery] = useState('');
+  const [showAllTopics, setShowAllTopics] = useState(false);
   const [diag, setDiag] = useState<{ summaryEn: string; summaryHi: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const searchSeqRef = useRef(0);
-
-  // Smoothly scroll bot panel to top on view change so replies are immediately visible
-  useEffect(() => {
-    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [state.view.kind, state.open]);
 
   useEffect(() => {
     try {
@@ -90,7 +119,12 @@ export function SupportBot() {
     }
   }, [state]);
 
-  // Escape key closes bot cleanly
+  // Smooth scroll on view change
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [state.view.kind, state.open]);
+
+  // Escape closes bot drawer
   useEffect(() => {
     if (!state.open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -100,7 +134,7 @@ export function SupportBot() {
     return () => window.removeEventListener('keydown', onKey);
   }, [state.open]);
 
-  // Load real diagnostics for signed-in users (zero fake data)
+  // Real signed-in diagnostics (zero fake data)
   useEffect(() => {
     if (!state.open || !user) {
       setDiag(null);
@@ -117,7 +151,6 @@ export function SupportBot() {
     };
   }, [state.open, user]);
 
-  // Don't float over login form distraction on tiny screens unless opened
   const contextCat = getContextCategoryForPath(pathname);
 
   const pushView = (next: BotView, logLine: string) => {
@@ -132,24 +165,26 @@ export function SupportBot() {
   const goBack = () => {
     setState((s) => {
       const prev = s.history[s.history.length - 1] ?? { kind: 'home' };
-      return {
-        ...s,
-        history: s.history.slice(0, -1),
-        view: prev,
-      };
+      return { ...s, history: s.history.slice(0, -1), view: prev };
     });
   };
 
   const goHome = () => {
+    setShowAllTopics(false);
     setState((s) => ({ ...s, view: { kind: 'home' }, history: [] }));
   };
 
   const restart = () => {
     setQuery('');
-    setState({ open: true, view: { kind: 'home' }, history: [], transcript: [] });
+    setShowAllTopics(false);
+    setState((s) => ({ ...s, open: true, view: { kind: 'home' }, history: [], transcript: [] }));
   };
 
-  const openTicketWithContext = (issue?: SupportIssue, extraQuery?: string, candidateTitles?: string[]) => {
+  const openTicketWithContext = (
+    issue?: SupportIssue,
+    extraQuery?: string,
+    candidateTitles?: string[],
+  ) => {
     const transcriptExtras: string[] = [];
     if (extraQuery) transcriptExtras.push(`Query: "${extraQuery}"`);
     if (candidateTitles && candidateTitles.length > 0) {
@@ -197,7 +232,7 @@ export function SupportBot() {
     setQuery('');
     const seq = ++searchSeqRef.current;
 
-    // 1. Instant local hybrid match (< 1 ms) — zero lag, never blocks on network
+    // 1. Instant local hybrid match (< 1 ms) — zero lag
     const local = getDefaultSupportMatcher().match(q, { pageUrl: window.location.pathname });
 
     if (local.tier === 'urgent' && local.primary) {
@@ -220,7 +255,7 @@ export function SupportBot() {
       `Search: "${q}" (${local.tier}, ${local.topMatches.length} shown)`,
     );
 
-    // 2. Background refinement from server (includes admin-approved phrases + real farm context)
+    // 2. Background refinement from server (admin-approved phrases + real farm context)
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 3000);
     apiFetch<{
@@ -273,7 +308,7 @@ export function SupportBot() {
       });
   };
 
-  // Order categories with current-page context category right at the top (after urgent)
+  // Order categories: urgent first, current page context next
   const orderedCategories = [...SUPPORT_CATEGORIES].sort((a, b) => {
     if (a.urgent && !b.urgent) return -1;
     if (!a.urgent && b.urgent) return 1;
@@ -281,6 +316,8 @@ export function SupportBot() {
     if (b.id === contextCat) return 1;
     return 0;
   });
+
+  const visibleCategories = showAllTopics ? orderedCategories : orderedCategories.slice(0, 6);
 
   const issueView = state.view.kind === 'issue' ? state.view : null;
   const currentIssue = issueView ? getIssueById(issueView.issueId) : undefined;
@@ -291,78 +328,114 @@ export function SupportBot() {
 
   return (
     <>
-      {/* Floating launcher button */}
-      {!state.open && (
+      {/* ── Floating Bot Launcher OR Right-Edge Docked Tab ── */}
+      {!state.open && !state.docked && (
+        <div className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 group flex items-center gap-1.5">
+          {/* Subtle hide-to-side handle */}
+          <button
+            type="button"
+            onClick={() => setState((s) => ({ ...s, docked: true }))}
+            title={lang === 'hi' ? 'साइड में छुपाएँ' : 'Hide to side'}
+            aria-label={lang === 'hi' ? 'बॉट को साइड में छुपाएँ' : 'Hide bot to side'}
+            className="w-6 h-6 rounded-full bg-surface border border-line text-muted hover:text-ink shadow-md flex items-center justify-center opacity-80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Sleek floating bot logo circle */}
+          <button
+            type="button"
+            onClick={() => setState((s) => ({ ...s, open: true }))}
+            aria-label={lang === 'hi' ? 'FlockLine असिस्टेंट खोलें' : 'Open FlockLine assistant'}
+            className="relative w-13 h-13 rounded-full bg-shell text-on-shell shadow-xl border-2 border-peach/60 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+          >
+            <Bot className="w-6 h-6 text-peach" strokeWidth={2.1} />
+            <span className="absolute top-0.5 right-0.5 w-3 h-3 rounded-full bg-ok border-2 border-shell" />
+          </button>
+        </div>
+      )}
+
+      {/* Docked right-edge mini tab (click to bring bot back anytime) */}
+      {!state.open && state.docked && (
         <button
           type="button"
-          onClick={() => setState((s) => ({ ...s, open: true }))}
-          aria-label={lang === 'hi' ? 'सपोर्ट बॉट खोलें' : 'Open support assistant'}
-          className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-40 inline-flex items-center gap-2 px-4 py-3 rounded-full bg-shell text-on-shell shadow-xl border border-white/15 hover:opacity-95 cursor-pointer"
+          onClick={() => setState((s) => ({ ...s, docked: false, open: true }))}
+          aria-label={lang === 'hi' ? 'बॉट वापस दिखाएँ' : 'Show support bot'}
+          title={lang === 'hi' ? 'FlockLine असिस्टेंट खोलें' : 'Open FlockLine assistant'}
+          className="fixed bottom-24 lg:bottom-8 right-0 z-40 pl-2 pr-1.5 py-3 rounded-l-full bg-shell text-peach shadow-lg border-y border-l border-peach/40 flex flex-col items-center gap-1 hover:pr-2.5 transition-all cursor-pointer"
         >
-          <MessageSquare className="w-4 h-4 text-peach" />
-          <span className="text-xs font-semibold hidden sm:inline">
-            {lang === 'hi' ? 'मदद' : 'Support'}
-          </span>
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <Bot className="w-4 h-4" />
         </button>
       )}
 
-      {/* Drawer / Fullscreen Mobile Panel */}
+      {/* ── Clean Chat Window (Floating on desktop, full-sheet on mobile) ── */}
       {state.open && (
         <div
           role="dialog"
-          aria-label={lang === 'hi' ? 'FlockLine सपोर्ट बॉट' : 'FlockLine Support Bot'}
-          className="fixed inset-0 sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[400px] sm:h-[620px] sm:max-h-[calc(100vh-2.5rem)] z-50 bg-surface sm:rounded-[20px] border border-line shadow-2xl flex flex-col overflow-hidden"
+          aria-label={lang === 'hi' ? 'FlockLine असिस्टेंट' : 'FlockLine Assistant'}
+          className="fixed inset-0 sm:inset-auto sm:bottom-5 sm:right-5 sm:w-[390px] sm:h-[600px] sm:max-h-[calc(100vh-2.5rem)] z-50 bg-[#FAF9F7] sm:rounded-[22px] border border-line shadow-2xl flex flex-col overflow-hidden"
         >
-          {/* Header */}
-          <div className="bg-shell text-on-shell px-4 py-3.5 flex items-center justify-between gap-2 shrink-0">
+          {/* Compact Chat Header */}
+          <div className="bg-shell text-on-shell px-4 py-3 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-full bg-peach text-ink flex items-center justify-center shrink-0">
-                <LifeBuoy className="w-4 h-4" />
+              <div className="relative">
+                <BotAvatar size="md" />
+                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-ok border-2 border-shell" />
               </div>
               <div className="min-w-0">
                 <div className="font-display font-semibold text-sm leading-tight truncate">
-                  {lang === 'hi' ? 'FlockLine सपोर्ट' : 'FlockLine Support'}
+                  {lang === 'hi' ? 'FlockLine असिस्टेंट' : 'FlockLine Assistant'}
                 </div>
-                <div className="text-[10px] font-mono text-peach/90">
-                  {lang === 'hi' ? 'तुरंत गाइड · कोई AI नहीं' : 'Guided Help · No Password Asked'}
+                <div className="text-[10px] text-peach/90 flex items-center gap-1">
+                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-ok" />
+                  <span>{lang === 'hi' ? 'ऑनलाइन · तुरंत मदद' : 'Online · Instant help'}</span>
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-                className="px-2 py-1 rounded bg-white/15 text-[10px] font-mono text-on-shell cursor-pointer"
+                className="px-2 py-1 rounded-md bg-white/12 hover:bg-white/20 text-[10px] font-mono text-on-shell cursor-pointer"
               >
                 {lang === 'en' ? 'हिंदी' : 'EN'}
               </button>
               <button
                 type="button"
                 onClick={restart}
-                title="Restart"
-                className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-on-shell cursor-pointer"
+                title={lang === 'hi' ? 'नया चैट' : 'New chat'}
+                className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-on-shell cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
+                onClick={() => setState((s) => ({ ...s, open: false, docked: true }))}
+                title={lang === 'hi' ? 'साइड में छुपाएँ' : 'Minimize to side'}
+                className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-on-shell cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => setState((s) => ({ ...s, open: false }))}
-                aria-label="Close support bot"
-                className="p-1.5 rounded bg-white/10 hover:bg-white/20 text-on-shell cursor-pointer"
+                aria-label="Close assistant"
+                className="p-1.5 rounded-md bg-white/10 hover:bg-white/20 text-on-shell cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* Nav Bar inside bot */}
-          <div className="px-3 py-2 bg-page/60 border-b border-line flex items-center justify-between gap-2 text-[11px] shrink-0">
-            <div className="flex items-center gap-1.5">
+          {/* Mini Action Strip */}
+          <div className="px-3.5 py-1.5 bg-surface border-b border-line/80 flex items-center justify-between gap-2 text-[11px] shrink-0">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={goBack}
                 disabled={state.history.length === 0}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-line bg-surface text-ink disabled:opacity-40 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-muted hover:text-ink hover:bg-page disabled:opacity-35 cursor-pointer"
               >
                 <ArrowLeft className="w-3 h-3" />
                 <span>{lang === 'hi' ? 'पीछे' : 'Back'}</span>
@@ -370,7 +443,7 @@ export function SupportBot() {
               <button
                 type="button"
                 onClick={goHome}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-line bg-surface text-ink cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-muted hover:text-ink hover:bg-page cursor-pointer"
               >
                 <Home className="w-3 h-3" />
                 <span>{lang === 'hi' ? 'मेनू' : 'Menu'}</span>
@@ -379,339 +452,444 @@ export function SupportBot() {
             <button
               type="button"
               onClick={() => openTicketWithContext(currentIssue)}
-              className="px-2 py-1 rounded bg-peach text-[#5B3212] font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-peach/50 hover:bg-peach/80 text-[#5B3212] font-semibold cursor-pointer transition-colors"
             >
-              {lang === 'hi' ? 'टिकट दर्ज करें' : 'Raise ticket'}
+              <Ticket className="w-3 h-3" />
+              <span>{lang === 'hi' ? 'टिकट' : 'Ticket'}</span>
             </button>
           </div>
 
-          {/* Body */}
-          <div ref={bodyRef} className="flex-1 overflow-y-auto p-4 space-y-3 scroll-smooth">
-            {/* Live diagnostics banner for signed-in users */}
-            {diag && state.view.kind === 'home' && (
-              <div className="rounded-[12px] border border-line bg-lilac/40 p-3 text-xs text-ink">
-                <div className="font-mono text-[10px] uppercase tracking-wider text-shell font-semibold mb-0.5">
-                  {lang === 'hi' ? 'आपकी लाइव स्थिति' : 'Your account check'}
-                </div>
-                {lang === 'hi' ? diag.summaryHi : diag.summaryEn}
-              </div>
-            )}
-
+          {/* Conversational Chat Body */}
+          <div ref={bodyRef} className="flex-1 overflow-y-auto px-3.5 py-4 space-y-3.5 scroll-smooth">
+            {/* HOME: Greeting Bubble + Compact Mini-Menu Chips */}
             {state.view.kind === 'home' && (
               <div className="space-y-3">
-                <p className="text-sm font-medium text-ink">
-                  {lang === 'hi' ? 'आपको कहाँ समस्या आ रही है?' : 'Where are you facing a problem?'}
-                </p>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {orderedCategories.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() =>
-                        pushView({ kind: 'category', categoryId: cat.id }, `Category: ${cat.title.en}`)
-                      }
-                      className={`text-left px-3 py-2.5 rounded-[10px] border text-xs transition-colors cursor-pointer ${
-                        cat.urgent
-                          ? 'border-crit/30 bg-crit-bg/50 text-crit hover:bg-crit-bg font-semibold'
-                          : cat.id === contextCat
-                            ? 'border-shell/40 bg-peach/35 text-ink font-medium'
-                            : 'border-line bg-surface text-ink hover:bg-page/60'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span>{cat.title[lang]}</span>
-                        {cat.id === contextCat && (
-                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-shell text-on-shell">
-                            {lang === 'hi' ? 'यह पेज' : 'This page'}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-muted font-normal mt-0.5">{cat.description[lang]}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {state.view.kind === 'category' && (
-              <div className="space-y-2">
-                <div className="text-xs font-mono uppercase tracking-wider text-muted">
-                  {(() => {
-                    const catId = state.view.categoryId;
-                    return SUPPORT_CATEGORIES.find((c) => c.id === catId)?.title[lang];
-                  })()}
-                </div>
-                {getIssuesByCategory(state.view.categoryId).map((issue) => (
-                  <button
-                    key={issue.id}
-                    type="button"
-                    onClick={() => pushView({ kind: 'issue', issueId: issue.id }, `Issue: ${issue.title.en}`)}
-                    className="w-full text-left px-3 py-3 rounded-[10px] border border-line bg-surface hover:bg-page/60 cursor-pointer"
-                  >
-                    <div className="text-sm font-medium text-ink">{issue.title[lang]}</div>
-                    <div className="text-xs text-muted mt-0.5">{issue.symptoms[lang]}</div>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => openTicketWithContext()}
-                  className="w-full px-3 py-2.5 rounded-[10px] border border-dashed border-shell/40 text-xs font-medium text-shell hover:bg-lilac/30 cursor-pointer"
-                >
-                  {lang === 'hi' ? 'अन्य समस्या — टिकट दर्ज करें' : 'Other problem — Raise a ticket'}
-                </button>
-              </div>
-            )}
-
-            {state.view.kind === 'search' && (() => {
-              const sv = state.view;
-              const candidates = sv.showNext ? sv.nextMatches : sv.results;
-              return (
-                <div className="space-y-2.5">
-                  <div className="text-xs text-muted">
-                    {lang === 'hi' ? `"${sv.query}" के लिए सुझाव:` : `Suggestions for "${sv.query}":`}
+                <div className="flex items-start gap-2">
+                  <BotAvatar size="sm" />
+                  <div className="bg-surface border border-line rounded-2xl rounded-tl-sm px-3.5 py-2.5 shadow-sm max-w-[85%] space-y-1">
+                    <p className="text-[13px] font-medium text-ink leading-snug">
+                      {lang === 'hi'
+                        ? 'नमस्ते! मैं FlockLine असिस्टेंट हूँ।'
+                        : 'Hi! I’m your FlockLine Assistant.'}
+                    </p>
+                    <p className="text-xs text-muted leading-relaxed">
+                      {lang === 'hi'
+                        ? 'अपनी समस्या नीचे लिखें या जल्दी से कोई विषय चुनें:'
+                        : 'Ask me anything below, or pick a quick topic:'}
+                    </p>
                   </div>
+                </div>
 
-                  {/* HIGH confidence single match confirmation ("Is this your problem?") */}
-                  {!sv.showNext && sv.tier === 'high' && sv.primary && (
-                    <div className="rounded-[12px] border border-shell/35 bg-peach/20 p-3.5 space-y-2.5">
-                      <div className="text-[11px] font-mono uppercase tracking-wider text-shell font-semibold">
-                        {lang === 'hi' ? 'क्या यह आपकी समस्या है?' : 'Is this your problem?'}
-                      </div>
-                      <div>
-                        <div className="text-sm font-semibold text-ink">{sv.primary.title[lang]}</div>
-                        <div className="text-xs text-muted mt-0.5">{sv.primary.symptoms[lang]}</div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            pushView(
-                              { kind: 'issue', issueId: sv.primary!.id, sourceQuery: sv.query },
-                              `Confirmed: ${sv.primary!.title.en}`,
-                            )
-                          }
-                          className="py-2 rounded-[9px] bg-primary text-on-shell text-xs font-semibold cursor-pointer"
-                        >
-                          {lang === 'hi' ? 'हाँ, यही है' : 'Yes, open steps'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (sv.nextMatches.length > 0) {
-                              setState((s) => ({
-                                ...s,
-                                view: sv.kind === 'search' ? { ...sv, showNext: true } : s.view,
-                              }));
-                            } else {
-                              logUnmatched(sv.query, 'unsolved', sv.primary?.id);
-                              openTicketWithContext(undefined, sv.query, [sv.primary!.title.en]);
-                            }
-                          }}
-                          className="py-2 rounded-[9px] border border-line bg-surface text-xs font-medium text-ink cursor-pointer"
-                        >
-                          {lang === 'hi' ? 'नहीं, कुछ और' : 'No, show others'}
-                        </button>
-                      </div>
+                {diag && (
+                  <div className="flex items-start gap-2">
+                    <div className="w-7 shrink-0" />
+                    <div className="bg-lilac/45 border border-shell/15 rounded-2xl px-3 py-2 text-[11px] text-ink max-w-[85%]">
+                      <span className="font-mono text-[9px] uppercase tracking-wider text-shell font-semibold block mb-0.5">
+                        {lang === 'hi' ? 'लाइव चेक' : 'Live check'}
+                      </span>
+                      {lang === 'hi' ? diag.summaryHi : diag.summaryEn}
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  {/* MEDIUM / Next-best matches */}
-                  {(sv.tier === 'medium' || sv.showNext) && candidates.length > 0 && (
-                    <div className="space-y-2">
-                      {sv.showNext && (
-                        <div className="text-[11px] font-medium text-muted">
-                          {lang === 'hi' ? 'अन्य संभावित समस्याएँ:' : 'Next best matches:'}
-                        </div>
-                      )}
-                      {candidates.map((issue) => (
+                {/* Compact Mini-Menu Quick Chips */}
+                <div className="pl-9 space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {visibleCategories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() =>
+                          pushView(
+                            { kind: 'category', categoryId: cat.id },
+                            `Category: ${cat.title.en}`,
+                          )
+                        }
+                        className={`px-3 py-1.5 rounded-full border text-[11.5px] font-medium transition-all cursor-pointer ${
+                          cat.urgent
+                            ? 'border-crit/35 bg-crit-bg/70 text-crit hover:bg-crit-bg'
+                            : cat.id === contextCat
+                              ? 'border-shell bg-shell text-on-shell shadow-sm'
+                              : 'border-line bg-surface text-ink hover:border-shell/40 hover:bg-peach/20'
+                        }`}
+                      >
+                        {cat.urgent ? '⚠ ' : ''}
+                        {cat.title[lang]}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setShowAllTopics((v) => !v)}
+                      className="px-3 py-1.5 rounded-full border border-dashed border-line text-[11.5px] font-medium text-muted hover:text-ink hover:border-shell/40 cursor-pointer"
+                    >
+                      {showAllTopics
+                        ? lang === 'hi'
+                          ? 'कम दिखाएँ'
+                          : 'Show less'
+                        : lang === 'hi'
+                          ? `+${orderedCategories.length - 6} और विषय`
+                          : `+${orderedCategories.length - 6} more`}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* CATEGORY: Topic Issues as Clean Chat Reply */}
+            {state.view.kind === 'category' && (
+              <div className="space-y-3">
+                <div className="flex justify-end">
+                  <div className="bg-shell text-on-shell rounded-2xl rounded-tr-sm px-3.5 py-2 text-xs font-medium max-w-[80%]">
+                    {(() => {
+                      const catId = state.view.categoryId;
+                      return SUPPORT_CATEGORIES.find((c) => c.id === catId)?.title[lang];
+                    })()}
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <BotAvatar size="sm" />
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <div className="bg-surface border border-line rounded-2xl rounded-tl-sm px-3.5 py-2 text-xs text-muted shadow-sm">
+                      {lang === 'hi' ? 'इनमें से कौन-सी समस्या है?' : 'Which issue matches yours?'}
+                    </div>
+                    <div className="space-y-1.5">
+                      {getIssuesByCategory(state.view.categoryId).map((issue) => (
                         <button
                           key={issue.id}
                           type="button"
                           onClick={() =>
-                            pushView(
-                              { kind: 'issue', issueId: issue.id, sourceQuery: sv.query },
-                              `Opened: ${issue.title.en}`,
-                            )
+                            pushView({ kind: 'issue', issueId: issue.id }, `Issue: ${issue.title.en}`)
                           }
-                          className="w-full text-left px-3 py-3 rounded-[10px] border border-line bg-surface hover:bg-page/60 cursor-pointer"
+                          className="w-full text-left px-3 py-2.5 rounded-xl border border-line bg-surface hover:border-shell/40 hover:bg-peach/15 transition-colors cursor-pointer"
                         >
-                          <div className="text-sm font-medium text-ink">{issue.title[lang]}</div>
-                          <div className="text-xs text-muted mt-0.5">{issue.symptoms[lang]}</div>
+                          <div className="text-xs font-semibold text-ink">{issue.title[lang]}</div>
+                          <div className="text-[11px] text-muted mt-0.5 line-clamp-2">
+                            {issue.symptoms[lang]}
+                          </div>
                         </button>
                       ))}
                       <button
                         type="button"
-                        onClick={() => {
-                          logUnmatched(sv.query, 'unsolved', sv.primary?.id);
-                          openTicketWithContext(
-                            undefined,
-                            sv.query,
-                            [...sv.results, ...sv.nextMatches].map((x) => x.title.en),
-                          );
-                        }}
-                        className="w-full px-3 py-2.5 rounded-[10px] border border-dashed border-shell/40 text-xs font-medium text-shell hover:bg-lilac/30 cursor-pointer"
+                        onClick={() => openTicketWithContext()}
+                        className="px-3 py-1.5 rounded-full border border-dashed border-shell/40 text-[11px] font-medium text-shell hover:bg-lilac/30 cursor-pointer"
                       >
-                        {lang === 'hi'
-                          ? 'इनमें से कोई नहीं — टिकट दर्ज करें'
-                          : 'None of these — Raise a ticket'}
+                        {lang === 'hi' ? 'अन्य — टिकट दर्ज करें' : 'Something else — Raise ticket'}
                       </button>
                     </div>
-                  )}
+                  </div>
+                </div>
+              </div>
+            )}
 
-                  {/* LOW confidence / Out-of-scope fallback: categories + Raise ticket */}
-                  {(sv.tier === 'low' || (sv.showNext && candidates.length === 0)) && (
-                    <div className="space-y-3">
-                      <div className="rounded-[12px] border border-line bg-page/50 p-3.5 text-xs text-muted space-y-2">
-                        <p>
-                          {lang === 'hi'
-                            ? 'इसका सीधा उत्तर नहीं मिला। नीचे से श्रेणी चुनें या टिकट दर्ज करें।'
-                            : 'We could not find a confident match. Pick a category below or raise a ticket.'}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => openTicketWithContext(undefined, sv.query)}
-                          className="px-3 py-1.5 rounded bg-primary text-on-shell text-xs font-medium cursor-pointer"
-                        >
-                          {lang === 'hi' ? 'टिकट दर्ज करें' : 'Raise a ticket'}
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 gap-1.5">
-                        {orderedCategories.slice(0, 6).map((cat) => (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() =>
-                              pushView({ kind: 'category', categoryId: cat.id }, `Category: ${cat.title.en}`)
-                            }
-                            className="text-left px-3 py-2 rounded-[9px] border border-line bg-surface hover:bg-page/60 text-xs text-ink cursor-pointer"
-                          >
-                            {cat.title[lang]}
-                          </button>
-                        ))}
-                      </div>
+            {/* SEARCH: Conversational Bubble Reply */}
+            {state.view.kind === 'search' && (() => {
+              const sv = state.view;
+              const candidates = sv.showNext ? sv.nextMatches : sv.results;
+              return (
+                <div className="space-y-3">
+                  {/* User Bubble */}
+                  <div className="flex justify-end">
+                    <div className="bg-shell text-on-shell rounded-2xl rounded-tr-sm px-3.5 py-2 text-xs font-medium max-w-[82%] shadow-sm">
+                      {sv.query}
                     </div>
-                  )}
+                  </div>
+
+                  {/* Bot Bubble */}
+                  <div className="flex items-start gap-2">
+                    <BotAvatar size="sm" />
+                    <div className="space-y-2 flex-1 min-w-0">
+                      {/* HIGH confidence single match confirmation */}
+                      {!sv.showNext && sv.tier === 'high' && sv.primary && (
+                        <div className="bg-surface border border-shell/30 rounded-2xl rounded-tl-sm p-3.5 shadow-sm space-y-2.5">
+                          <div className="text-[11px] text-muted">
+                            {lang === 'hi'
+                              ? 'लगता है यह आपकी समस्या से मेल खाता है। क्या यही है?'
+                              : 'I found the best match — is this your problem?'}
+                          </div>
+                          <div className="rounded-xl bg-page/70 border border-line/70 p-2.5">
+                            <div className="text-xs font-semibold text-ink">
+                              {sv.primary.title[lang]}
+                            </div>
+                            <div className="text-[11px] text-muted mt-0.5">
+                              {sv.primary.symptoms[lang]}
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                pushView(
+                                  { kind: 'issue', issueId: sv.primary!.id, sourceQuery: sv.query },
+                                  `Confirmed: ${sv.primary!.title.en}`,
+                                )
+                              }
+                              className="flex-1 py-1.5 rounded-lg bg-primary text-on-shell text-xs font-semibold cursor-pointer"
+                            >
+                              {lang === 'hi' ? 'हाँ, हल दिखाएँ' : 'Yes, show steps'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (sv.nextMatches.length > 0) {
+                                  setState((s) => ({
+                                    ...s,
+                                    view: sv.kind === 'search' ? { ...sv, showNext: true } : s.view,
+                                  }));
+                                } else {
+                                  logUnmatched(sv.query, 'unsolved', sv.primary?.id);
+                                  openTicketWithContext(undefined, sv.query, [sv.primary!.title.en]);
+                                }
+                              }}
+                              className="flex-1 py-1.5 rounded-lg border border-line bg-surface text-xs font-medium text-ink hover:bg-page cursor-pointer"
+                            >
+                              {lang === 'hi' ? 'नहीं' : 'No, other'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* MEDIUM / Next-best matches */}
+                      {(sv.tier === 'medium' || sv.showNext) && candidates.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="bg-surface border border-line rounded-2xl rounded-tl-sm px-3.5 py-2 text-xs text-muted shadow-sm">
+                            {sv.showNext
+                              ? lang === 'hi'
+                                ? 'ये अन्य संभावित उत्तर हो सकते हैं:'
+                                : 'Here are the next best matches:'
+                              : lang === 'hi'
+                                ? 'इनमें से कौन-सा सबसे करीब है?'
+                                : 'Which of these looks closest?'}
+                          </div>
+                          {candidates.map((issue) => (
+                            <button
+                              key={issue.id}
+                              type="button"
+                              onClick={() =>
+                                pushView(
+                                  { kind: 'issue', issueId: issue.id, sourceQuery: sv.query },
+                                  `Opened: ${issue.title.en}`,
+                                )
+                              }
+                              className="w-full text-left px-3 py-2.5 rounded-xl border border-line bg-surface hover:border-shell/40 hover:bg-peach/15 transition-colors cursor-pointer"
+                            >
+                              <div className="text-xs font-semibold text-ink">{issue.title[lang]}</div>
+                              <div className="text-[11px] text-muted mt-0.5 line-clamp-2">
+                                {issue.symptoms[lang]}
+                              </div>
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              logUnmatched(sv.query, 'unsolved', sv.primary?.id);
+                              openTicketWithContext(
+                                undefined,
+                                sv.query,
+                                [...sv.results, ...sv.nextMatches].map((x) => x.title.en),
+                              );
+                            }}
+                            className="px-3 py-1.5 rounded-full border border-dashed border-shell/40 text-[11px] font-medium text-shell hover:bg-lilac/30 cursor-pointer"
+                          >
+                            {lang === 'hi' ? 'कोई नहीं — टिकट दर्ज करें' : 'None of these — Raise ticket'}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* LOW confidence / Out-of-scope */}
+                      {(sv.tier === 'low' || (sv.showNext && candidates.length === 0)) && (
+                        <div className="space-y-2.5">
+                          <div className="bg-surface border border-line rounded-2xl rounded-tl-sm p-3 text-xs text-muted shadow-sm space-y-2">
+                            <p>
+                              {lang === 'hi'
+                                ? 'इसका पक्का उत्तर नहीं मिला। कोई विषय चुनें या सीधे सपोर्ट टिकट खोलें।'
+                                : "I couldn't find a confident match. Pick a quick topic or raise a ticket."}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => openTicketWithContext(undefined, sv.query)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary text-on-shell text-xs font-medium cursor-pointer"
+                            >
+                              <Ticket className="w-3 h-3" />
+                              <span>{lang === 'hi' ? 'टिकट दर्ज करें' : 'Raise a ticket'}</span>
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {orderedCategories.slice(0, 6).map((cat) => (
+                              <button
+                                key={cat.id}
+                                type="button"
+                                onClick={() =>
+                                  pushView(
+                                    { kind: 'category', categoryId: cat.id },
+                                    `Category: ${cat.title.en}`,
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded-full border border-line bg-surface hover:bg-peach/20 text-[11px] text-ink cursor-pointer"
+                              >
+                                {cat.title[lang]}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               );
             })()}
 
+            {/* ISSUE: Solution Steps Bubble */}
             {state.view.kind === 'issue' && currentIssue && (
               <div className="space-y-3">
-                {currentIssue.urgentSafety && (
-                  <div className="rounded-[12px] border border-crit/30 bg-crit-bg p-3 text-xs text-crit space-y-2">
-                    <div className="flex items-center gap-1.5 font-semibold">
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>{lang === 'hi' ? 'तुरंत सुरक्षा जाँच करें' : 'Immediate Safety Action'}</span>
+                {issueView?.sourceQuery && (
+                  <div className="flex justify-end">
+                    <div className="bg-shell text-on-shell rounded-2xl rounded-tr-sm px-3.5 py-2 text-xs font-medium max-w-[82%] shadow-sm">
+                      {issueView.sourceQuery}
                     </div>
-                    <p>{currentIssue.steps[0]?.[lang]}</p>
-                    <button
-                      type="button"
-                      onClick={() => openTicketWithContext(currentIssue)}
-                      className="px-3 py-1.5 rounded bg-crit text-white font-semibold cursor-pointer"
-                    >
-                      {lang === 'hi' ? 'तुरंत Urgent टिकट खोलें' : 'Open Urgent Ticket Now'}
-                    </button>
                   </div>
                 )}
 
-                <h3 className="font-display font-semibold text-base text-ink">{currentIssue.title[lang]}</h3>
-                {currentIssue.comingSoon && (
-                  <span className="inline-block px-2 py-0.5 rounded bg-peach text-[#5B3212] font-mono text-[10px] uppercase">
-                    Hardware Coming Soon
-                  </span>
-                )}
+                <div className="flex items-start gap-2">
+                  <BotAvatar size="sm" />
+                  <div className="space-y-2.5 flex-1 min-w-0">
+                    {currentIssue.urgentSafety && (
+                      <div className="rounded-2xl rounded-tl-sm border border-crit/30 bg-crit-bg p-3 text-xs text-crit space-y-2">
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>{lang === 'hi' ? 'तुरंत सुरक्षा जाँच करें' : 'Immediate Safety Action'}</span>
+                        </div>
+                        <p className="leading-relaxed">{currentIssue.steps[0]?.[lang]}</p>
+                        <button
+                          type="button"
+                          onClick={() => openTicketWithContext(currentIssue)}
+                          className="px-3 py-1.5 rounded-full bg-crit text-white font-semibold cursor-pointer"
+                        >
+                          {lang === 'hi' ? 'तुरंत Urgent टिकट खोलें' : 'Open Urgent Ticket'}
+                        </button>
+                      </div>
+                    )}
 
-                {currentIssue.options.length > 0 && !currentOption && (
-                  <div className="space-y-1.5">
-                    <div className="text-xs text-muted">
-                      {lang === 'hi' ? 'कृपया अपनी स्थिति चुनें:' : 'Select what best matches:'}
+                    <div className="bg-surface border border-line rounded-2xl rounded-tl-sm p-3.5 shadow-sm space-y-2.5">
+                      <div className="flex items-start justify-between gap-2 flex-wrap">
+                        <h3 className="font-display font-semibold text-sm text-ink leading-snug">
+                          {currentIssue.title[lang]}
+                        </h3>
+                        {currentIssue.comingSoon && (
+                          <span className="px-1.5 py-0.5 rounded bg-peach text-[#5B3212] font-mono text-[9px] uppercase">
+                            Coming soon
+                          </span>
+                        )}
+                      </div>
+
+                      {currentIssue.options.length > 0 && !currentOption && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {currentIssue.options.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                pushView(
+                                  {
+                                    kind: 'issue',
+                                    issueId: currentIssue.id,
+                                    optionId: opt.id,
+                                    sourceQuery: issueView?.sourceQuery,
+                                  },
+                                  `Option: ${opt.label.en}`,
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-full border border-line bg-page/60 hover:bg-peach/30 text-[11px] font-medium text-ink cursor-pointer"
+                            >
+                              {opt.label[lang]}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <ol className="list-decimal list-inside space-y-1.5 text-xs text-body leading-relaxed">
+                        {(currentOption ? currentOption.steps : currentIssue.steps).map((s, idx) => (
+                          <li key={idx}>{s[lang]}</li>
+                        ))}
+                      </ol>
+
+                      <div className="pt-2 border-t border-line/70 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted">
+                          {lang === 'hi' ? 'हल हुआ?' : 'Did this help?'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              pushView({ kind: 'solved' }, `Resolved: ${currentIssue.title.en}`)
+                            }
+                            className="px-3 py-1 rounded-full bg-ok-bg text-ok border border-ok/20 text-[11px] font-semibold cursor-pointer"
+                          >
+                            {lang === 'hi' ? 'हाँ' : 'Yes'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openTicketWithContext(currentIssue)}
+                            className="px-3 py-1 rounded-full bg-primary text-on-shell text-[11px] font-semibold cursor-pointer"
+                          >
+                            {lang === 'hi' ? 'नहीं, टिकट' : 'No, ticket'}
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    {currentIssue.options.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() =>
-                          pushView(
-                            { kind: 'issue', issueId: currentIssue.id, optionId: opt.id },
-                            `Option: ${opt.label.en}`,
-                          )
-                        }
-                        className="w-full text-left px-3 py-2.5 rounded-[10px] border border-line bg-page/50 hover:bg-peach/30 text-xs font-medium text-ink cursor-pointer"
-                      >
-                        {opt.label[lang]}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <ol className="list-decimal list-inside space-y-1.5 text-xs text-body leading-relaxed bg-page/40 rounded-[12px] p-3 border border-line">
-                  {(currentOption ? currentOption.steps : currentIssue.steps).map((s, idx) => (
-                    <li key={idx}>{s[lang]}</li>
-                  ))}
-                </ol>
-
-                <div className="pt-2 border-t border-line space-y-2">
-                  <div className="text-xs font-medium text-ink">
-                    {lang === 'hi' ? 'क्या आपकी समस्या हल हो गई?' : 'Did this solve your problem?'}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => pushView({ kind: 'solved' }, `Resolved: ${currentIssue.title.en}`)}
-                      className="py-2 rounded-[9px] bg-ok-bg text-ok border border-ok/20 text-xs font-semibold cursor-pointer"
-                    >
-                      {lang === 'hi' ? 'हाँ, हल हो गई' : 'Yes, solved'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openTicketWithContext(currentIssue)}
-                      className="py-2 rounded-[9px] bg-primary text-on-shell text-xs font-semibold cursor-pointer"
-                    >
-                      {lang === 'hi' ? 'नहीं, टिकट खोलें' : 'No, raise ticket'}
-                    </button>
                   </div>
                 </div>
               </div>
             )}
 
+            {/* SOLVED */}
             {state.view.kind === 'solved' && (
-              <div className="text-center py-8 space-y-3">
-                <CheckCircle2 className="w-10 h-10 text-ok mx-auto" />
-                <div className="font-display font-semibold text-base text-ink">
-                  {lang === 'hi' ? 'खुशी हुई कि मदद हो गई!' : 'Glad we could help!'}
+              <div className="flex items-start gap-2 pt-2">
+                <BotAvatar size="sm" />
+                <div className="bg-surface border border-line rounded-2xl rounded-tl-sm p-4 shadow-sm space-y-2.5 max-w-[85%]">
+                  <div className="flex items-center gap-2 text-ok font-semibold text-sm">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{lang === 'hi' ? 'बढ़िया! मदद करके खुशी हुई।' : 'Glad that helped!'}</span>
+                  </div>
+                  <p className="text-xs text-muted">
+                    {lang === 'hi'
+                      ? 'कोई और सवाल हो तो नीचे लिखें।'
+                      : 'Feel free to ask anything else below.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={goHome}
+                    className="px-3 py-1 rounded-full border border-line text-[11px] font-medium text-ink hover:bg-page cursor-pointer"
+                  >
+                    {lang === 'hi' ? 'मेनू पर जाएँ' : 'Back to Menu'}
+                  </button>
                 </div>
-                <p className="text-xs text-muted">
-                  {lang === 'hi'
-                    ? 'कोई और समस्या हो तो नीचे लिखें या मेनू पर वापस जाएँ।'
-                    : 'Type another question below or return to the main menu.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={goHome}
-                  className="px-4 py-2 rounded-[9px] border border-line text-xs font-medium text-ink cursor-pointer"
-                >
-                  {lang === 'hi' ? 'मुख्य मेनू' : 'Back to Menu'}
-                </button>
               </div>
             )}
           </div>
 
-          {/* Search input (sticky bottom — keyboard safe) */}
-          <form onSubmit={handleSearch} className="p-3 border-t border-line bg-surface flex items-center gap-2 shrink-0">
+          {/* Sleek Pill Composer */}
+          <form
+            onSubmit={handleSearch}
+            className="p-3 border-t border-line bg-surface flex items-center gap-2 shrink-0"
+          >
             <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 ref={inputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={lang === 'hi' ? 'समस्या लिखें (e.g. login nahi ho raha)' : 'Type issue (EN / हिंदी / Hinglish)…'}
-                className="w-full pl-8 pr-3 py-2 rounded-[9px] border border-line bg-page/50 text-xs text-ink outline-none focus:border-shell"
+                placeholder={
+                  lang === 'hi'
+                    ? 'अपना सवाल लिखें (EN / हिंदी / Hinglish)…'
+                    : 'Ask anything (EN / हिंदी / Hinglish)…'
+                }
+                className="w-full pl-9 pr-3.5 py-2.5 rounded-full border border-line bg-page/60 text-xs text-ink outline-none focus:border-shell transition-colors"
               />
             </div>
             <button
               type="submit"
-              aria-label="Search help"
-              className="p-2 rounded-[9px] bg-primary text-on-shell cursor-pointer shrink-0"
+              aria-label="Send message"
+              className="w-9 h-9 rounded-full bg-shell text-peach flex items-center justify-center shadow-sm hover:opacity-90 active:scale-95 transition-all cursor-pointer shrink-0"
             >
               <Send className="w-3.5 h-3.5" />
             </button>
