@@ -82,6 +82,7 @@ import {
 } from './models/index.js';
 import { computeBatchKpis } from './services/kpi.js';
 import { ingestTelemetry } from './services/telemetry.js';
+import { registerSupportRoutes } from './routes/support.js';
 
 const app: any = express();
 const server = http.createServer(app);
@@ -2380,52 +2381,11 @@ export async function initializeApp() {
     };
   });
 
-  // Admin: Support Tickets
-  app.get('/api/v1/admin/support', adminLimiter, async (req: Request) => {
-    await requirePlatformAdmin(req);
-    const tickets = await SupportTicketModel.find({})
-      .sort({ createdAt: -1 })
-      .limit(150)
-      .populate('userId', 'name phoneMasked')
-      .populate('farmId', 'name')
-      .lean<any[]>();
-    return {
-      tickets: tickets.map((t) => ({
-        id: String(t._id),
-        subject: t.subject,
-        message: t.message,
-        category: t.category,
-        priority: t.priority,
-        status: t.status,
-        adminReply: t.adminReply ?? '',
-        userName: t.userId?.name || t.userId?.phoneMasked || 'Farmer',
-        farmName: t.farmId?.name || '—',
-        createdAt: t.createdAt,
-        resolvedAt: t.resolvedAt,
-      })),
-    };
-  });
-
-  app.patch('/api/v1/admin/support/:ticketId', adminLimiter, async (req: Request) => {
-    const { userId } = await requirePlatformAdmin(req);
-    const { ticketId } = req.params as { ticketId: string };
-    assertValidObjectId(ticketId, 'ticketId');
-    const body = UpdateSupportTicketSchema.parse(req.body ?? {});
-    const update: Record<string, unknown> = { ...body };
-    if (body.status === 'resolved') update.resolvedAt = new Date();
-    const ticket = await SupportTicketModel.findByIdAndUpdate(ticketId, update, { new: true }).lean<any>();
-    if (!ticket) throw new ApiError(404, 'TICKET_NOT_FOUND', 'Ticket not found', 'टिकट नहीं मिला');
-    if (ticket.farmId) {
-      await appendAuditLog({
-        farmId: String(ticket.farmId),
-        actorUserId: userId,
-        action: 'admin.support.update',
-        entityType: 'support_ticket',
-        entityId: ticketId,
-        summary: `Updated support ticket "${ticket.subject}" -> ${ticket.status}`,
-      });
-    }
-    return { ticket: { ...ticket, id: String(ticket._id) } };
+  // ── Support Center, Guest Tickets, GridFS Uploads & Admin Support Desk ─────
+  registerSupportRoutes(app, {
+    requireAuth,
+    requirePlatformAdmin,
+    adminLimiter,
   });
 
   // ── 404 Handler (JSON) ─────────────────────────────────────────────────────

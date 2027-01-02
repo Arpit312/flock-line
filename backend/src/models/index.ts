@@ -388,27 +388,85 @@ const organisationSchema = new Schema(
   { timestamps: true, strict: true },
 );
 
+const supportAttachmentSchema = new Schema(
+  {
+    fileId: { type: String, required: true },
+    filename: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    kind: { type: String, enum: ['photo', 'clip'], required: true },
+    sizeBytes: { type: Number, required: true },
+    uploadedAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 const supportTicketSchema = new Schema(
   {
+    ticketNumber: { type: String, required: true, unique: true, index: true },
     farmId: { type: Schema.Types.ObjectId, ref: 'Farm', default: null, index: true },
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    organisationId: { type: Schema.Types.ObjectId, ref: 'Organisation', default: null },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    isGuest: { type: Boolean, default: false, index: true },
+    guestName: { type: String, default: '', trim: true },
+    guestContact: { type: String, default: '', trim: true },
+    category: { type: String, default: 'other', index: true },
+    issueId: { type: String, default: '' },
     subject: { type: String, required: true, trim: true },
-    message: { type: String, required: true, trim: true },
-    category: {
+    message: { type: String, default: '', trim: true },
+    description: { type: String, default: '', trim: true },
+    priority: { type: String, enum: ['low', 'normal', 'medium', 'high', 'urgent'], default: 'normal', index: true },
+    status: {
       type: String,
-      enum: ['device', 'account', 'climate', 'technical', 'other'],
-      default: 'technical',
+      enum: ['open', 'in_progress', 'waiting_for_customer', 'resolved', 'closed'],
+      default: 'open',
+      index: true,
     },
-    priority: { type: String, enum: ['low', 'medium', 'high'], default: 'medium' },
-    status: { type: String, enum: ['open', 'in_progress', 'resolved'], default: 'open', index: true },
+    botTranscript: { type: [String], default: [] },
+    context: { type: Schema.Types.Mixed, default: {} },
+    attachments: { type: [supportAttachmentSchema], default: [] },
+    assigneeId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     adminReply: { type: String, default: '', trim: true },
+    idempotencyKey: { type: String, default: undefined },
+    unreadByAdmin: { type: Boolean, default: true, index: true },
+    unreadByCustomer: { type: Boolean, default: false },
+    lastActivityAt: { type: Date, default: Date.now, index: true },
     resolvedAt: { type: Date, default: null },
+    closedAt: { type: Date, default: null },
   },
   { timestamps: true, strict: true },
 );
-supportTicketSchema.index({ status: 1, createdAt: -1 });
+supportTicketSchema.index({ status: 1, priority: 1, lastActivityAt: -1 });
+supportTicketSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
+
+const supportMessageSchema = new Schema(
+  {
+    ticketId: { type: Schema.Types.ObjectId, ref: 'SupportTicket', required: true, index: true },
+    senderType: { type: String, enum: ['customer', 'guest', 'admin'], required: true },
+    senderUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    senderName: { type: String, default: 'User' },
+    visibility: { type: String, enum: ['public', 'internal'], default: 'public', index: true },
+    body: { type: String, required: true, trim: true },
+  },
+  { timestamps: true, strict: true },
+);
+
+const supportAuditSchema = new Schema(
+  {
+    ticketId: { type: Schema.Types.ObjectId, ref: 'SupportTicket', required: true, index: true },
+    actorUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    actorName: { type: String, default: 'System' },
+    action: { type: String, required: true },
+    field: { type: String, default: '' },
+    fromValue: { type: String, default: '' },
+    toValue: { type: String, default: '' },
+    summary: { type: String, required: true },
+  },
+  { timestamps: { createdAt: true, updatedAt: false }, strict: true },
+);
 
 export const AlertModel: AnyModel = getModel('Alert', alertSchema);
 export const ControlActionModel: AnyModel = getModel('ControlAction', controlActionSchema);
 export const OrganisationModel: AnyModel = getModel('Organisation', organisationSchema);
 export const SupportTicketModel: AnyModel = getModel('SupportTicket', supportTicketSchema);
+export const SupportMessageModel: AnyModel = getModel('SupportMessage', supportMessageSchema);
+export const SupportAuditModel: AnyModel = getModel('SupportAudit', supportAuditSchema);

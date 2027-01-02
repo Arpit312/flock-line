@@ -194,10 +194,10 @@ export default function LoginPage() {
           </div>
 
           <div className="mt-7 pt-4 border-t border-line flex items-center justify-between text-xs text-muted gap-2">
-            <span className="inline-flex items-center gap-1.5">
+            <Link to="/support" className="inline-flex items-center gap-1.5 text-shell font-medium hover:underline">
               <KeyRound className="w-3.5 h-3.5" />
-              <span>{lang === 'hi' ? 'JWT सुरक्षित सेशन' : 'JWT + scrypt secured'}</span>
-            </span>
+              <span>{lang === 'hi' ? 'लॉगिन मदद / सपोर्ट' : 'Need help signing in?'}</span>
+            </Link>
             <span className="inline-flex items-center gap-1 text-ok shrink-0">
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>AES-256</span>

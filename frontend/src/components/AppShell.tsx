@@ -175,6 +175,10 @@ export function AppShell({
                 <div className="text-on-shell font-medium">{t('navLogs')}</div>
                 <div className="text-[11px] opacity-75">Offline-safe ledger</div>
               </Link>
+              <Link to="/support" className="block pt-2 border-t border-white/10 hover:text-peach transition-colors">
+                <div className="text-on-shell font-medium">Support Center</div>
+                <div className="text-[11px] opacity-75">Help &amp; tickets</div>
+              </Link>
             </div>
           </div>
         </div>
