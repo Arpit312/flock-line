@@ -29,6 +29,7 @@ import { apiFetch } from '@/lib/api';
 
 type BotView =
   | { kind: 'home' }
+  | { kind: 'greeting'; query: string }
   | { kind: 'category'; categoryId: SupportCategoryId }
   | { kind: 'issue'; issueId: string; optionId?: string; sourceQuery?: string }
   | { kind: 'solved' }
@@ -41,6 +42,13 @@ type BotView =
       nextMatches: SupportIssue[];
       showNext?: boolean;
     };
+
+const GREETING_RE =
+  /^(hi+|hey+|hlo+|helo+|hello+|hii+|hola|yo+|sup|namaste|namaskar|pranam|salaam|salam|ram\s*ram|good\s*(morning|afternoon|evening|night)|kaise\s*ho|kya\s*haal|हैलो|नमस्ते|नमस्कार|हाय|प्रणाम|हेलो)[\s!.?🙏]*$/i;
+
+function isGreeting(raw: string): boolean {
+  return GREETING_RE.test(raw.trim());
+}
 
 interface PersistedBotState {
   open: boolean;
@@ -280,6 +288,12 @@ export function SupportBot() {
     if (!q) return;
     setQuery('');
     const seq = ++searchSeqRef.current;
+
+    // 0. Friendly greeting handler — warm welcome + chat options (never logged as unmatched!)
+    if (isGreeting(q)) {
+      pushView({ kind: 'greeting', query: q }, `Greeting: "${q}"`);
+      return;
+    }
 
     // 1. Instant local hybrid match (< 1 ms) — zero lag
     const local = getDefaultSupportMatcher().match(q, { pageUrl: window.location.pathname });
@@ -590,6 +604,72 @@ export function SupportBot() {
               </div>
             )}
 
+            {/* GREETING: Warm welcome bubble + quick chat options + Other */}
+            {state.view.kind === 'greeting' && (
+              <div className="space-y-3">
+                <div className="flex justify-end">
+                  <div className="bg-shell text-on-shell rounded-2xl rounded-tr-sm px-3.5 py-2 text-xs font-medium max-w-[82%] shadow-sm">
+                    {state.view.query}
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <BotAvatar size="sm" />
+                  <div className="space-y-2.5 flex-1 min-w-0">
+                    <div className="bg-surface border border-line rounded-2xl rounded-tl-sm px-3.5 py-3 shadow-sm space-y-1">
+                      <p className="text-[13px] font-semibold text-ink">
+                        {lang === 'hi'
+                          ? `नमस्ते${user?.name ? ` ${user.name}` : ''}! FlockLine में आपका स्वागत है 👋`
+                          : `Hey${user?.name ? ` ${user.name}` : ''}! Welcome to FlockLine 👋`}
+                      </p>
+                      <p className="text-xs text-muted leading-relaxed">
+                        {lang === 'hi'
+                          ? 'बताइए मैं आपकी क्या मदद करूँ? आप नीचे अपनी समस्या लिख सकते हैं, या जल्दी से कोई विकल्प चुन सकते हैं:'
+                          : 'How can I help you today? Type your issue below, or pick a quick option:'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {orderedCategories.slice(0, 5).map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() =>
+                            pushView(
+                              { kind: 'category', categoryId: cat.id },
+                              `Category: ${cat.title.en}`,
+                            )
+                          }
+                          className={`px-3 py-1.5 rounded-full border text-[11.5px] font-medium transition-all cursor-pointer ${
+                            cat.urgent
+                              ? 'border-crit/35 bg-crit-bg/70 text-crit hover:bg-crit-bg'
+                              : cat.id === contextCat
+                                ? 'border-shell bg-shell text-on-shell shadow-sm'
+                                : 'border-line bg-surface text-ink hover:border-shell/40 hover:bg-peach/20'
+                          }`}
+                        >
+                          {cat.urgent ? '⚠ ' : ''}
+                          {cat.title[lang]}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={goHome}
+                        className="px-3 py-1.5 rounded-full border border-line bg-page/70 text-[11.5px] font-medium text-ink hover:border-shell/40 cursor-pointer"
+                      >
+                        {lang === 'hi' ? 'सभी मेनू विकल्प' : 'Full Menu'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openTicketWithContext(undefined)}
+                        className="px-3 py-1.5 rounded-full border border-dashed border-shell/45 text-[11.5px] font-medium text-shell hover:bg-lilac/30 cursor-pointer"
+                      >
+                        {lang === 'hi' ? 'अन्य — खुद लिखकर बताएँ' : 'Other — Describe myself'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* CATEGORY: Topic Issues as Clean Chat Reply */}
             {state.view.kind === 'category' && (
               <div className="space-y-3">
@@ -787,6 +867,35 @@ export function SupportBot() {
                           </div>
                         </div>
                       )}
+
+                      {/* Always show quick Menu + Other (describe myself) after any search */}
+                      {(sv.tier === 'high' || sv.tier === 'medium') && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={goHome}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-line bg-surface hover:bg-page text-[11px] font-medium text-ink cursor-pointer"
+                          >
+                            <Home className="w-3 h-3 text-muted" />
+                            <span>{lang === 'hi' ? 'मेनू' : 'Menu'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              logUnmatched(sv.query, 'unsolved', sv.primary?.id);
+                              openTicketWithContext(
+                                undefined,
+                                sv.query,
+                                [...sv.results, ...sv.nextMatches].map((x) => x.title.en),
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-dashed border-shell/40 bg-surface hover:bg-lilac/30 text-[11px] font-medium text-shell cursor-pointer"
+                          >
+                            <Ticket className="w-3 h-3" />
+                            <span>{lang === 'hi' ? 'अन्य — खुद बताएँ' : 'Other — Describe myself'}</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -938,7 +1047,7 @@ export function SupportBot() {
                     ? 'अपना सवाल लिखें (EN / हिंदी / Hinglish)…'
                     : 'Ask anything (EN / हिंदी / Hinglish)…'
                 }
-                className="w-full pl-9 pr-3.5 py-2.5 rounded-full border border-line bg-page/60 text-sm sm:text-xs text-ink outline-none focus:border-shell transition-colors"
+                className="w-full pl-9 pr-3.5 py-2.5 rounded-full border border-line bg-page/60 text-sm sm:text-xs text-ink outline-none focus:outline-none focus-visible:outline-none focus:border-shell focus:ring-2 focus:ring-shell/15 transition-all"
               />
             </div>
             <button
