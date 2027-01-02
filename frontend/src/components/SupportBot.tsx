@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
-  Bot,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -74,25 +73,70 @@ function loadBotState(): PersistedBotState {
   return { open: false, docked: false, view: { kind: 'home' }, history: [], transcript: [] };
 }
 
-/** Clean custom bot mark badge used in floating launcher, header & chat bubbles */
+/** Bespoke FlockLine Assistant SVG logo mark (plum visor + warm peach/amber shell) */
+function BotLogoMark({ className = 'w-7 h-7' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 40 40"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="flBotShell" x1="6" y1="6" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#FFE8D1" />
+          <stop offset="100%" stopColor="#F8A866" />
+        </linearGradient>
+        <linearGradient id="flBotVisor" x1="10" y1="14" x2="30" y2="27" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#4A2758" />
+          <stop offset="100%" stopColor="#26122E" />
+        </linearGradient>
+      </defs>
+      {/* Top antenna */}
+      <line x1="20" y1="6.5" x2="20" y2="11" stroke="#FFE8D1" strokeWidth="2.4" strokeLinecap="round" />
+      <circle cx="20" cy="5" r="2.6" fill="#4ADE80" stroke="#3C2046" strokeWidth="1" />
+      {/* Side ear pods */}
+      <rect x="3.5" y="16.5" width="4" height="9" rx="2" fill="#F8A866" />
+      <rect x="32.5" y="16.5" width="4" height="9" rx="2" fill="#F8A866" />
+      {/* Main rounded head */}
+      <rect x="7" y="10.5" width="26" height="21.5" rx="9" fill="url(#flBotShell)" />
+      {/* Soft top sheen */}
+      <path d="M13 13.5C15 12 25 12 27 13.5" stroke="white" strokeOpacity="0.55" strokeWidth="1.4" strokeLinecap="round" />
+      {/* Visor screen */}
+      <rect x="10.5" y="15" width="19" height="11.5" rx="5.2" fill="url(#flBotVisor)" />
+      {/* Friendly eyes */}
+      <circle cx="16.2" cy="20.4" r="2.1" fill="#FFE8D1" />
+      <circle cx="23.8" cy="20.4" r="2.1" fill="#FFE8D1" />
+      <circle cx="16.8" cy="19.7" r="0.7" fill="white" />
+      <circle cx="24.4" cy="19.7" r="0.7" fill="white" />
+      {/* Subtle smile */}
+      <path d="M17.5 23.6C18.8 24.7 21.2 24.7 22.5 23.6" stroke="#FBAC73" strokeWidth="1.5" strokeLinecap="round" />
+      {/* Tiny chat tail */}
+      <path d="M14 31.2L11.5 34.8L18.2 31.9" fill="#F8A866" />
+    </svg>
+  );
+}
+
+/** Clean custom bot avatar badge used in header & chat bubbles */
 function BotAvatar({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
   const cls =
     size === 'sm'
       ? 'w-7 h-7'
       : size === 'lg'
         ? 'w-11 h-11'
-        : 'w-8 h-8';
-  const iconCls =
+        : 'w-9 h-9';
+  const markCls =
     size === 'sm'
-      ? 'w-3.5 h-3.5'
+      ? 'w-5 h-5'
       : size === 'lg'
-        ? 'w-5 h-5'
-        : 'w-4 h-4';
+        ? 'w-8 h-8'
+        : 'w-7 h-7';
   return (
     <div
-      className={`${cls} rounded-full bg-gradient-to-br from-peach to-[#F7BA82] text-[#3C2046] flex items-center justify-center shrink-0 shadow-sm ring-1 ring-white/25`}
+      className={`${cls} rounded-full bg-gradient-to-br from-[#4C295B] to-[#2B1534] flex items-center justify-center shrink-0 shadow-md ring-1.5 ring-peach/45`}
     >
-      <Bot className={iconCls} strokeWidth={2.2} />
+      <BotLogoMark className={markCls} />
     </div>
   );
 }
@@ -342,15 +386,15 @@ export function SupportBot() {
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
 
-          {/* Sleek floating bot logo circle */}
+          {/* Sleek floating bot logo circle with soft outer halo */}
           <button
             type="button"
             onClick={() => setState((s) => ({ ...s, open: true }))}
             aria-label={lang === 'hi' ? 'FlockLine असिस्टेंट खोलें' : 'Open FlockLine assistant'}
-            className="relative w-13 h-13 rounded-full bg-shell text-on-shell shadow-xl border-2 border-peach/60 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+            className="relative w-14 h-14 rounded-full bg-gradient-to-br from-[#4E2A5C] via-[#3C2046] to-[#24112C] shadow-[0_10px_30px_rgba(60,32,70,0.42)] ring-2 ring-peach/70 ring-offset-2 ring-offset-page/60 flex items-center justify-center hover:scale-108 active:scale-95 transition-all cursor-pointer"
           >
-            <Bot className="w-6 h-6 text-peach" strokeWidth={2.1} />
-            <span className="absolute top-0.5 right-0.5 w-3 h-3 rounded-full bg-ok border-2 border-shell" />
+            <BotLogoMark className="w-9 h-9 drop-shadow-sm" />
+            <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-ok border-2 border-white shadow-sm" />
           </button>
         </div>
       )}
@@ -362,10 +406,10 @@ export function SupportBot() {
           onClick={() => setState((s) => ({ ...s, docked: false, open: true }))}
           aria-label={lang === 'hi' ? 'बॉट वापस दिखाएँ' : 'Show support bot'}
           title={lang === 'hi' ? 'FlockLine असिस्टेंट खोलें' : 'Open FlockLine assistant'}
-          className="fixed bottom-24 lg:bottom-8 right-0 z-40 pl-2 pr-1.5 py-3 rounded-l-full bg-shell text-peach shadow-lg border-y border-l border-peach/40 flex flex-col items-center gap-1 hover:pr-2.5 transition-all cursor-pointer"
+          className="fixed bottom-24 lg:bottom-8 right-0 z-40 pl-2 pr-1.5 py-3 rounded-l-2xl bg-gradient-to-b from-[#4E2A5C] to-[#2B1534] text-peach shadow-xl border-y border-l border-peach/45 flex flex-col items-center gap-1 hover:pr-2.5 transition-all cursor-pointer"
         >
-          <ChevronLeft className="w-3.5 h-3.5" />
-          <Bot className="w-4 h-4" />
+          <ChevronLeft className="w-3.5 h-3.5 text-peach/90" />
+          <BotLogoMark className="w-6 h-6" />
         </button>
       )}
 
